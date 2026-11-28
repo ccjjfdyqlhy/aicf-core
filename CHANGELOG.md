@@ -10,6 +10,14 @@
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-11-28
+
+### Added
+
+- Cross-process runtime instance registry (`aicf.infra.observability.instances`) with `AppHeartbeat` and `list_active_instances`
+- Native `POST /v1/systemone` typed-decision channel and GGUF decision-head metadata inspection (`aicf.infra.decision.gguf_meta`)
+- Subprocess PID and port reporting in `LocalServerLauncher`, `ModelOrchestrator.status()`, `ResourcePool.list_resources()`, and `FinetuneManager.active_pids()`
+
 ---
 
 ## [1.0.1] — 2026-11-21
