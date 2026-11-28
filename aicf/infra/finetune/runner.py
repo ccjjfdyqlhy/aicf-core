@@ -76,6 +76,7 @@ class FinetuneManager:
         )
         self._scheduler = scheduler
         self._lock = threading.RLock()
+        self._active_pids: dict[str, int] = {}
         self._jobs: dict[str, TrainJob] = {}
         # 单 worker：训练必须串行。
         self._registry = TaskExecutorRegistry(max_workers=1)
@@ -162,6 +163,11 @@ class FinetuneManager:
         if job is not None:
             return job
         return self._store.get_job(job_id)
+
+    def active_pids(self) -> dict[str, int]:
+        """Return a mapping of active job IDs to their subprocess PIDs."""
+        with self._lock:
+            return dict(self._active_pids)
 
     def list_jobs(self, limit: int = 50) -> list[TrainJob]:
         with self._lock:
@@ -266,9 +272,16 @@ class FinetuneManager:
             with open(log_path, "w", encoding="utf-8") as log_fh:
                 log_fh.write(f"# cmd: {' '.join(cmd)}\n")
                 log_fh.flush()
-                proc = subprocess.run(
-                    cmd, stdout=log_fh, stderr=subprocess.STDOUT, env=env, check=False,
+                proc = subprocess.Popen(
+                    cmd, stdout=log_fh, stderr=subprocess.STDOUT, env=env,
                 )
+                with self._lock:
+                    self._active_pids[job.id] = int(proc.pid)
+                try:
+                    proc.wait()
+                finally:
+                    with self._lock:
+                        self._active_pids.pop(job.id, None)
             # 4) 收结果。
             result_path = output_dir / "result.json"
             result = {}

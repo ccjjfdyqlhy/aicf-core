@@ -113,3 +113,20 @@ __all__ += [
     "export_events",
     "span_record",
 ]
+from .instances import (
+    AppHeartbeat,
+    AppInstanceRecord,
+    instances_dir,
+    list_active_instances,
+    remove_instance_record,
+    write_instance_record,
+)
+
+__all__ += [
+    "AppHeartbeat",
+    "AppInstanceRecord",
+    "instances_dir",
+    "list_active_instances",
+    "remove_instance_record",
+    "write_instance_record",
+]

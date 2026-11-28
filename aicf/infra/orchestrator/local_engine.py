@@ -302,6 +302,14 @@ class LocalServerLauncher:
         return self._process.poll() is None
 
     @property
+    def pid(self) -> int | None:
+        """Return the PID of the running subprocess, or None if not running."""
+        proc = self._process
+        if proc is None or proc.poll() is not None:
+            return None
+        return int(proc.pid)
+
+    @property
     def cancel_requested(self) -> bool:
         """最近一次启动是否被 stop() 取消（供上层区分「取消」与「失败」）。"""
         return self._cancel_event.is_set()

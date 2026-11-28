@@ -283,6 +283,33 @@ class ResourcePool(ModelScheduler):
         """合成单个资源的对外字典（调度字段取自基类快照，不另存状态）。"""
         spec = self.get_spec(name)
         st = snap.get(name, {})
+        port = None
+        if spec and spec.base_url:
+            try:
+                from urllib.parse import urlparse
+                parsed = urlparse(spec.base_url)
+                if parsed.port:
+                    port = int(parsed.port)
+            except Exception:
+                pass
+        pid = None
+        if spec and isinstance(spec.extra, dict):
+            pid_fn = spec.extra.get("pid_fn")
+            if callable(pid_fn):
+                try:
+                    raw_pid = pid_fn()
+                    if raw_pid:
+                        pid = int(raw_pid)
+                except Exception:
+                    pass
+            elif spec.extra.get("pid"):
+                try:
+                    pid = int(spec.extra.get("pid"))
+                except Exception:
+                    pass
+        if pid is None and spec and not spec.base_url and bool(st.get("loaded", False)):
+            import os as _os
+            pid = _os.getpid()
         return {
             "name": name,
             "kind": spec.kind.value if spec else None,
@@ -305,6 +332,8 @@ class ResourcePool(ModelScheduler):
             "managed": bool(spec.extra.get("managed", False)) if spec and isinstance(spec.extra, dict) else False,
             "adopt": bool(spec.extra.get("adopt", False)) if spec and isinstance(spec.extra, dict) else False,
             "engine": str(spec.extra.get("engine", "local")) if spec and isinstance(spec.extra, dict) else "local",
+            "port": port,
+            "pid": pid,
             # ── 空闲回收相关 ──
             # idle_timeout: 空闲多少秒后自动关闭（0 = 不回收）
             "idle_timeout": int(spec.idle_timeout) if spec else 0,

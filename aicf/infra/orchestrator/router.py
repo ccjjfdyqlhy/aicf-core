@@ -76,6 +76,71 @@ class ModelSpec:
     provider_label: Optional[str] = None
 
 
+
+def _spec_runtime_meta(spec: ModelSpec) -> dict[str, Any]:
+    """Extract runtime process and parameter metadata for monitoring and VRAM attribution."""
+    pid: Optional[int] = None
+    port: Optional[int] = None
+    ctx_size: Optional[int] = None
+    n_gpu_layers: Optional[int] = None
+    no_kv_offload: Optional[bool] = None
+    vram_estimate_mb: Optional[int] = None
+
+    launcher = getattr(spec, "launcher", None)
+    if launcher is not None:
+        raw_pid = getattr(launcher, "pid", None)
+        if raw_pid:
+            pid = int(raw_pid)
+
+    if spec.base_url:
+        try:
+            from urllib.parse import urlparse
+            parsed = urlparse(spec.base_url)
+            if parsed.port:
+                port = int(parsed.port)
+        except Exception:
+            pass
+
+    if spec.source_type == ModelSourceType.LOCAL_LLAMACPP and spec.llama_config is not None:
+        cfg = spec.llama_config
+        port = port or int(getattr(cfg, "port", 0) or 0) or None
+        ctx_size = getattr(cfg, "ctx_size", None)
+        n_gpu_layers = getattr(cfg, "n_gpu_layers", None)
+        no_kv_offload = bool(getattr(cfg, "no_kv_offload", False))
+        # Estimate weight size on disk as a fallback when unloaded.
+        try:
+            import os as _os
+            mpath = cfg.resolved_model_path()
+            total_bytes = 0
+            if mpath and _os.path.isfile(mpath):
+                total_bytes += _os.path.getsize(mpath)
+            mm = getattr(cfg, "mmproj_path", None)
+            if mm:
+                mm_abs = _os.path.abspath(_os.path.expanduser(_os.path.expandvars(mm)))
+                if _os.path.isfile(mm_abs) and not getattr(cfg, "mmproj_no_offload", False):
+                    total_bytes += _os.path.getsize(mm_abs)
+            if total_bytes > 0:
+                vram_estimate_mb = int(round(total_bytes / (1024 * 1024)))
+        except Exception:
+            pass
+    elif spec.source_type == ModelSourceType.LOCAL_STRATA and spec.strata_config is not None:
+        sc = spec.strata_config
+        port = port or int(getattr(sc, "port", 0) or 0) or None
+        try:
+            ctx_size = sc.resolved_ctx_size()
+        except Exception:
+            ctx_size = None
+
+    return {
+        "pid": pid,
+        "port": port,
+        "ctx_size": ctx_size,
+        "n_gpu_layers": n_gpu_layers,
+        "no_kv_offload": no_kv_offload,
+        "vram_estimate_mb": vram_estimate_mb,
+    }
+
+
 class ModelOrchestrator:
     """全局模型编排与双轨制调度中心。"""
 
@@ -763,6 +828,7 @@ class ModelOrchestrator:
                         pass
                     is_loaded = False
                     logger.warning("模型 %s 本地进程已退出，已同步为 unloaded", name)
+                meta = _spec_runtime_meta(spec)
                 models_info.append({
                     "name": name,
                     "source_type": spec.source_type.value,
@@ -775,8 +841,17 @@ class ModelOrchestrator:
                     "priority": spec.profile.priority,
                     "resident": spec.profile.resident,
                     "immediate": spec.profile.immediate,
+                    "refcount": int(snap.get(name, {}).get("refcount", 0)),
+                    "queue": int(snap.get(name, {}).get("queue", 0)),
+                    "last_used": float(snap.get(name, {}).get("last_used", 0.0)),
                     "base_url": spec.base_url,
                     "command": _launch_command(spec),
+                    "pid": meta["pid"],
+                    "port": meta["port"],
+                    "ctx_size": meta["ctx_size"],
+                    "n_gpu_layers": meta["n_gpu_layers"],
+                    "no_kv_offload": meta["no_kv_offload"],
+                    "vram_estimate_mb": meta["vram_estimate_mb"],
                 })
 
             loaded_count = sum(1 for m in models_info if m["is_scheduled"] and m["loaded"] and not m["resident"])
