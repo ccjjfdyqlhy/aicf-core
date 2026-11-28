@@ -18,6 +18,25 @@ pass" into "a typed answer".
 # logic once in one endpoint and once in another feature, until the two
 # probabilities quietly disagree. This module keeps the semantics in one place.
 #
+# ## The two channels
+#
+# A decision arrives over one of two channels, and this module owns the
+# semantics of both:
+#
+#   1. **The logprobs channel** (infra/decision/client.py): the model
+#      generates one token and the vocabulary distribution at that position
+#      is the answer. The work is reading the tokens: merging the spellings
+#      of an option, normalising, computing the confidence.
+#   2. **The native typed-decision channel**: the model answers a typed
+#      question itself (llama.cpp >= 11773, ``POST /v1/systemone``) and
+#      returns the answer distribution directly. The work is naming: the
+#      native "noul" is the dsn_ui yes/no, the native option key is the
+#      dsn_ui label, and the native score is the weighted mean of the
+#      levels.
+#
+# The two produce the same shape of answer, so the callers (the UI, the use
+# cases) do not have to know which channel answered.
+#
 # ## The three decision types
 #
 #   * ``yes_no`` - a binary judgement, the answer is a bool and the
@@ -47,6 +66,20 @@ DECISION_TYPES = ("yes_no", "choice", "score")
 #: because a Chinese-tuned model sometimes answers with them.
 YES_VARIANTS = ("Y", "Yes", "YES", "是")
 NO_VARIANTS = ("N", "No", "NO", "否")
+
+#: The id of the single question of a native typed-decision request. The
+#: native endpoint answers several questions at once, the dsn_ui contract
+#: asks one.
+SYSTEMONE_QUESTION_ID = "q1"
+
+#: The instruction used when a request carries no question. The logprobs
+#: channel has the question in its prompt template, the native channel has
+#: none: the question is the instruction.
+DEFAULT_INSTRUCTIONS = {
+    "yes_no": "Answer the question with yes or no.",
+    "choice": "Pick the option that answers the question best.",
+    "score": "Give the score that answers the question best.",
+}
 
 
 class DecisionError(ValueError):
@@ -285,6 +318,203 @@ def build_messages(req: DecisionRequest) -> list[dict]:
             messages = list(messages) + [{"role": "user", "content": req.instruction}]
         return messages
     return [{"role": "user", "content": build_prompt(req)}]
+
+
+# -- the native typed-decision channel --
+
+def score_level_keys(req: DecisionRequest) -> list[str]:
+    """The level keys of a score question, lowest first.
+
+    A score question carries one level per point of the scale **plus the
+    zero**, so ``max_score=5`` gives the levels "0".."5" - six of them.
+    The keys are the ones the native endpoint gives back: the levels of a
+    score question are numbered from 0, in the order of the criteria.
+
+    The scale is ``0..max_score``, exactly the scale of the logprobs
+    channel (which reads the digit tokens 0..N out of the vocabulary) and
+    the scale the prompt of that channel announces ("Rate from 0 to
+    N"). The two channels have to mean the same thing: the same question
+    must not answer "3" on one channel and "2" on the other just because
+    one of them has one level less.
+    """
+    return [str(i) for i in range(req.normalized_max_score() + 1)]
+
+
+def build_systemone_request(req: DecisionRequest) -> dict:
+    """Build the body of a native typed-decision request.
+
+    This is the mapping from the dsn_ui decision contract to the native
+    one:
+
+      * ``yes_no`` -> ``noul``: the native noul is a binary judgement whose
+        probability is P(true), which is exactly the dsn_ui yes/no.
+      * ``choice`` -> ``choice``: the options become the criteria and the
+        labels are the keys, so the answer comes back under the same label
+        the caller sent.
+      * ``score`` -> ``score``: the levels become the criteria, lowest
+        first, and the native answer carries the per level distribution.
+
+    The state is the record the decision is made on and the question is
+    the instruction of the native request. The image (when there is one)
+    travels in the "files" list, as a data URL.
+
+    :param req: the decision request.
+    :return: the native request body.
+    """
+    req.validate()
+    dtype = req.normalized_type()
+
+    if req.messages:
+        # The caller built the context itself: the messages are the record.
+        # The native endpoint reads the images out of the message parts.
+        state: Any = {"messages": [m for m in req.messages if isinstance(m, dict)]}
+    else:
+        state = req.state or ""
+
+    question = (req.question or "").strip()
+    instruction = (req.instruction or "").strip()
+    instructions = "\n".join(part for part in (question, instruction) if part)
+    if not instructions:
+        instructions = DEFAULT_INSTRUCTIONS[dtype]
+
+    if dtype == "yes_no":
+        native_question = {
+            "type": "noul",
+            "instructions": instructions,
+            # The descriptions of the two outcomes. The native endpoint
+            # reads them as "the statement holds" and "it does not" when
+            # they are missing, but naming them keeps the prompt clear.
+            "criteria": {"true": "yes", "false": "no"},
+        }
+    elif dtype == "choice":
+        options = req.normalized_options()
+        native_question = {
+            "type": "choice",
+            "instructions": instructions,
+            # An empty description becomes null: the native endpoint then
+            # shows the key itself instead of an empty line.
+            "criteria": {k: (v if v else None) for k, v in options.items()},
+        }
+    else:
+        native_question = {
+            "type": "score",
+            "instructions": instructions,
+            "criteria": score_level_keys(req),
+        }
+
+    body: dict[str, Any] = {
+        "state": state,
+        "questions": {SYSTEMONE_QUESTION_ID: native_question},
+    }
+    if req.image_url:
+        body["files"] = [req.image_url]
+    return body
+
+
+def _native_probabilities(answer: dict) -> dict[str, float]:
+    """The probability map of a native answer (the keys are the option keys)."""
+    probs = answer.get("probabilities")
+    if not isinstance(probs, dict):
+        return {}
+    out: dict[str, float] = {}
+    for key, value in probs.items():
+        try:
+            out[str(key)] = float(value)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def interpret_systemone(
+    answer: dict,
+    req: DecisionRequest,
+    *,
+    model: str = "",
+    latency_ms: float = 0.0,
+) -> DecisionResult:
+    """Read a native typed-decision answer as a dsn_ui decision.
+
+    The native answer already carries the answer distribution, so there is
+    no vocabulary to read: the work is the naming. The native "noul" is
+    the dsn_ui yes/no (its probability is P(true)), the native option key
+    is the dsn_ui label, and the native score is the weighted mean of the
+    levels, which is the dsn_ui expectation.
+
+    :param answer: the answer of one question, as the native endpoint
+        returns it.
+    :param req: the request the answer belongs to.
+    :raises DecisionError: the answer carries no usable probability.
+    """
+    req.validate()
+    dtype = req.normalized_type()
+
+    if dtype == "yes_no":
+        try:
+            p_yes = float(answer.get("noul", 0.0))
+        except (TypeError, ValueError):
+            p_yes = 0.0
+        p_yes = min(max(p_yes, 0.0), 1.0)
+        dist = {"Y": p_yes, "N": 1.0 - p_yes}
+        return DecisionResult(
+            type="yes_no",
+            answer=p_yes >= 0.5,
+            probability=p_yes,
+            distribution={k: round(v, 6) for k, v in dist.items()},
+            # For a binary question the confidence is |p - 0.5| doubled:
+            # 0.5 scores 0 and 1.0 scores 1.
+            confidence=round(abs(p_yes - 0.5) * 2.0, 6),
+            raw_candidates=dict(dist),
+            model=model,
+            latency_ms=latency_ms,
+        )
+
+    if dtype == "choice":
+        options = req.normalized_options()
+        probs = _native_probabilities(answer)
+        raw = {label: probs.get(label, 0.0) for label in options}
+        dist = normalize(raw)
+        if not dist:
+            raise DecisionError(
+                "the native answer carries no probability for the options: "
+                f"{sorted(probs)[:8]}")
+        best = max(dist, key=dist.get)
+        return DecisionResult(
+            type="choice",
+            answer=best,
+            label=options.get(best),
+            probability=dist[best],
+            distribution={k: round(v, 6) for k, v in dist.items()},
+            confidence=round(choice_confidence(dist), 6),
+            raw_candidates=dict(dist),
+            model=model,
+            latency_ms=latency_ms,
+        )
+
+    levels = score_level_keys(req)
+    probs = _native_probabilities(answer)
+    raw = {level: probs.get(level, 0.0) for level in levels}
+    dist = normalize(raw)
+    if not dist:
+        raise DecisionError(
+            "the native answer carries no probability for the levels: "
+            f"{sorted(probs)[:8]}")
+    scores = {int(k): round(v, 6) for k, v in dist.items()}
+    best = max(scores, key=scores.get)
+    # The native answer carries the weighted mean of the levels in its
+    # "score" field; computing it from the per level distribution gives the
+    # same number and keeps the two channels comparable.
+    expectation = sum(int(k) * v for k, v in dist.items())
+    return DecisionResult(
+        type="score",
+        answer=best,
+        probability=scores[best],
+        expectation=round(expectation, 6),
+        distribution={k: v for k, v in scores.items()},
+        confidence=round(choice_confidence({str(k): v for k, v in scores.items()}), 6),
+        raw_candidates=dict(dist),
+        model=model,
+        latency_ms=latency_ms,
+    )
 
 
 # -- reading the distribution --

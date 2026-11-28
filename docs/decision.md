@@ -37,7 +37,24 @@ if gate.evaluate(text).value and gate.evaluate(text).confident:
 
 ## 二、怎么用（llama.cpp 上的正确姿势）
 
-System 1 在 llama.cpp 上**没有**专用端点。正确做法是**读 logprobs**：
+### 两条通道
+
+| 通道 | 什么时候用 | 怎么走 |
+|---|---|---|
+| **原生 typed-decision**（`POST /v1/systemone`） | llama.cpp **>= 11773** 且权重带 `<arch>.decision.type` 元数据 | 模型自己回答类型化问题，返回答案分布 |
+| **logprobs** | 其它一切情况（JEV、普通模型） | 生成一个 token，读该位置的词表分布 |
+
+原生通道更好：模型读自己的选项 token，概率就是决策头训练出来的那个概率，
+不用想办法把答案逼到单个 token 上。llama.cpp 正是**读权重里的
+`<arch>.decision.type` 元数据**来决定要不要提供这个端点的，所以判定依据是
+权重，不是模型名、也不是权重放在哪个目录（见 `aicf/infra/decision/gguf_meta.py`）。
+
+代码会自动选：能用原生通道就用，不能用就退回 logprobs 通道
+（`.split/aicf-ui/aicf_ui/system1_api.py`）。
+
+### logprobs 通道
+
+正确做法是**读 logprobs**：
 
 ```
 POST /v1/chat/completions
@@ -89,7 +106,8 @@ IdleReaper 停掉进程 → 归还约 20GB 显存
 ## 四、代码地图
 
 ```
-aicf/infra/decision/client.py          传输：logprobs 通道 + /props 身份校验 + 探针
+aicf/infra/decision/client.py          传输：logprobs 通道 + 原生 /v1/systemone 通道 + /props 身份校验 + 探针
+aicf/infra/decision/gguf_meta.py       GGUF 头读取：判定"这个权重有没有决策头"
 aicf/infra/decision/jev.py             JEV 的发现/端口避让/启动配置（ngl 固定 99、mmproj 放 CPU）
 aicf/infra/decision/backends.py        两种取客户端的方式：池托管 / 编排器托管
 aicf/infra/resources/decision_service.py  作为外周资源托管（ResourceKind.DECISION）

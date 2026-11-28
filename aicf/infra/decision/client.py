@@ -17,11 +17,26 @@
 # What you get is the same distribution the native engine produces, not a
 # downgrade.
 #
-# ## Layering
+# ## The second channel: the native typed-decision endpoint
 #
-# This module is transport only: it sends the request and reads the
-# vocabulary distribution back. It knows nothing about yes/no, options or
-# scores - that is harness/decisions.
+# Newer llama.cpp builds (>= 11773) can answer a typed decision **themselves**.
+# A model that carries the metadata key ``<arch>.decision.type`` has a
+# decision head, and the server then serves it on ``POST /v1/systemone``:
+#
+#     POST /v1/systemone
+#     {"state": "...", "questions": {"q1": {"type": "choice", "criteria": {...}}}}
+#     -> {"answers": {"q1": {"type": "choice", "choice": "A",
+#                            "probabilities": {"A": 0.9, "B": 0.1}}},
+#         "usage": {"input_tokens": 412, "output_tokens": 0}}
+#
+# That channel is better than the logprobs one when the model supports it:
+# the model reads its own option tokens, so the probabilities are the ones
+# the decision head was trained to produce, and no prompt engineering is
+# needed to make the answer land on a single token.
+#
+# Both channels live here, because this module is the transport: it sends
+# the request and reads the distribution back. It knows nothing about
+# yes/no, options or scores - that is harness/decisions.
 #
 # ## Why a dedicated client instead of reusing OpenAICompatChat
 #
@@ -67,7 +82,16 @@ class DecisionUnavailable(RuntimeError):
     Three causes: the endpoint is not up, the model behind it has no decision
     head, or the response carries no logprobs. Callers should degrade rather
     than crash - a decision is an extra, not the main path.
+
+    :param status_code: the HTTP status code of the failed request, 0 when
+        the request never reached the server. The routing needs it: the
+        native endpoint answers 501 when the model has no decision head,
+        and that is the signal to fall back to the logprobs channel.
     """
+
+    def __init__(self, message: str, status_code: int = 0):
+        super().__init__(message)
+        self.status_code = int(status_code or 0)
 
 
 @dataclass
@@ -79,6 +103,22 @@ class RawDecision:
     """
 
     candidates: dict[str, float] = field(default_factory=dict)
+    model: str = ""
+    latency_ms: float = 0.0
+    raw: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class RawSystemOne:
+    """The raw result of one native typed-decision request.
+
+    answers maps the question id to the answer of that question, the shape
+    the model itself produces ({"type": "choice", "choice": "A",
+    "probabilities": {...}, "confidence": 0.87}). Reading it as a dsn_ui
+    decision is harness/decisions.
+    """
+
+    answers: dict[str, dict[str, Any]] = field(default_factory=dict)
     model: str = ""
     latency_ms: float = 0.0
     raw: dict[str, Any] = field(default_factory=dict)
@@ -123,7 +163,8 @@ class DecisionClient:
             with urllib.request.urlopen(req, timeout=timeout or 10.0) as resp:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
-            raise DecisionUnavailable(f"{path} returned HTTP {e.code}") from e
+            raise DecisionUnavailable(
+                f"{path} returned HTTP {e.code}", status_code=e.code) from e
         except Exception as e:
             raise DecisionUnavailable(f"{path} is unreachable: {e}") from e
 
@@ -140,7 +181,8 @@ class DecisionClient:
                 return json.loads(resp.read().decode("utf-8"))
         except urllib.error.HTTPError as e:
             body = e.read().decode("utf-8", "replace")[:300]
-            raise DecisionUnavailable(f"{path} returned HTTP {e.code}: {body}") from e
+            raise DecisionUnavailable(
+                f"{path} returned HTTP {e.code}: {body}", status_code=e.code) from e
         except Exception as e:
             raise DecisionUnavailable(f"{path} request failed: {e}") from e
 
@@ -158,6 +200,37 @@ class DecisionClient:
             return False
         status = str(data.get("status", "")).lower()
         return status in ("ok", "ok ", "") or bool(data.get("ok"))
+
+    def check_identity(
+        self, props: dict, expect_model_path: str = "",
+    ) -> tuple[bool, str]:
+        """Check that the endpoint serves the model we mean.
+
+        Every local llama.cpp model defaults to port 8080 and only one of
+        them is actually running at a time, so without the check a decision
+        can be answered by the wrong model (measured: gemma and JEV return
+        nearly the same distribution, which is impossible to tell apart by
+        eye).
+
+        :param props: the /props payload of the endpoint.
+        :param expect_model_path: the model file to expect; empty skips the
+            identity check.
+        :return: (matches, reason)
+        """
+        if not expect_model_path:
+            return True, ""
+        served = str(props.get("model_path") or "")
+        want = str(expect_model_path)
+        if not served:
+            return False, "the endpoint reports no model identity"
+        # Compare file names so a different path prefix (~ expansion) does
+        # not look like a mismatch.
+        if want.rsplit("/", 1)[-1] != served.rsplit("/", 1)[-1]:
+            return False, (
+                "that model is not loaded: port %s is serving %s"
+                % (self.base_url, served.rsplit("/", 1)[-1])
+            )[:200]
+        return True, ""
 
     def probe(self, expect_model_path: str = "") -> tuple[bool, str]:
         """Check whether this endpoint can serve a decision.
@@ -183,18 +256,9 @@ class DecisionClient:
             logger.warning("decision probe 失败: %s", e)
             return False, "decision endpoint unavailable"
 
-        served = str(props.get("model_path") or "")
-        if expect_model_path:
-            want = str(expect_model_path)
-            if not served:
-                return False, "the endpoint reports no model identity"
-            # Compare file names so a different path prefix (~ expansion) does
-            # not look like a mismatch.
-            if want.rsplit("/", 1)[-1] != served.rsplit("/", 1)[-1]:
-                return False, (
-                    "that model is not loaded: port %s is serving %s"
-                    % (self.base_url, served.rsplit("/", 1)[-1])
-                )[:200]
+        ok, reason = self.check_identity(props, expect_model_path)
+        if not ok:
+            return False, reason
 
         probe_payload = {
             "messages": [{"role": "user", "content": "Answer Y or N only. Is 1+1=2?"}],
@@ -294,6 +358,80 @@ class DecisionClient:
             latency_ms=round(latency, 1),
             raw=resp,
         )
+
+    # -- the native typed-decision channel --
+
+    def systemone(self, body: dict, *, timeout: float | None = None) -> RawSystemOne:
+        """Ask the model for a typed decision on its own endpoint.
+
+        llama.cpp >= 11773 serves ``POST /v1/systemone`` when the model
+        carries a ``<arch>.decision.type`` metadata key: the model reads
+        its own option tokens and returns the answer distribution, so no
+        prompt has to push the answer onto a single token.
+
+        The body is the native one::
+
+            {"state": "...", "questions": {"q1": {"type": "choice",
+                                                 "criteria": {"A": "..."}}}}
+
+        :param body: the native request body.
+        :param timeout: the request timeout in seconds.
+        :return: the answers of the request.
+        :raises DecisionUnavailable: the endpoint refused the request (a
+            model without a decision head answers 501).
+        """
+        if not isinstance(body, dict) or not body:
+            raise DecisionUnavailable("the native decision request carries no body")
+
+        started = time.perf_counter()
+        resp = self._post_json("/v1/systemone", body, timeout=timeout)
+        latency = (time.perf_counter() - started) * 1000.0
+
+        answers = resp.get("answers")
+        if not isinstance(answers, dict) or not answers:
+            raise DecisionUnavailable("the upstream returned no answers")
+        return RawSystemOne(
+            answers={str(k): v for k, v in answers.items() if isinstance(v, dict)},
+            model=str(resp.get("model") or self.model or ""),
+            latency_ms=round(latency, 1),
+            raw=resp,
+        )
+
+    def systemone_supported(self, expect_model_path: str = "") -> tuple[bool, str]:
+        """Whether the endpoint serves native typed decisions.
+
+        The probe is cheap on purpose: an empty body. A model with a
+        decision head answers 400 ("state must be provided"), a model
+        without one answers 501 ("This model is not a decision model").
+        Nothing is generated and no weight is loaded for the answer, so
+        the probe stays cheap even for a model that is not running yet.
+
+        :param expect_model_path: the model file to expect; empty skips the
+            identity check.
+        :return: (supported, reason)
+        """
+        try:
+            props = self.props()
+        except DecisionUnavailable as e:
+            logger.warning("native decision probe 失败: %s", e)
+            return False, "decision endpoint unavailable"
+
+        ok, reason = self.check_identity(props, expect_model_path)
+        if not ok:
+            return False, reason
+
+        try:
+            self._post_json("/v1/systemone", {}, timeout=10.0)
+        except DecisionUnavailable as e:
+            if e.status_code == 501:
+                return False, "the model has no native decision endpoint"
+            if e.status_code == 400:
+                # The endpoint exists and the model is a decision model: the
+                # empty body is the only thing it complained about.
+                return True, ""
+            logger.warning("native decision probe 失败: %s", e)
+            return False, "decision endpoint unavailable"
+        return True, ""
 
     def __repr__(self) -> str:
         return f"<DecisionClient {self.base_url} model={self.model!r}>"

@@ -20,14 +20,18 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from aicf.harness.decisions.core import (  # noqa: E402
+    SYSTEMONE_QUESTION_ID,
     DecisionError,
     DecisionRequest,
     build_prompt,
+    build_systemone_request,
     choice_confidence,
     interpret,
+    interpret_systemone,
     label_variants,
     letter_labels,
     normalize,
+    score_level_keys,
     token_probability,
 )
 
@@ -154,7 +158,121 @@ def test_interpret_raises_when_no_option_recognized():
         interpret({"The": 0.9, "cat": 0.1}, req)
 
 
-# ── 5. 选项标签 ──
+# ── 5. 原生 typed-decision 通道（/v1/systemone）──
+
+def test_build_systemone_request_maps_yes_no_to_noul():
+    """yes_no -> noul：原生的 noul 就是二元判断，它的概率就是 P(true)。"""
+    req = DecisionRequest(type="yes_no", question="威胁取消订阅吗？", state="邮件正文")
+    body = build_systemone_request(req)
+    assert body["state"] == "邮件正文"
+    question = body["questions"][SYSTEMONE_QUESTION_ID]
+    assert question["type"] == "noul"
+    assert question["instructions"] == "威胁取消订阅吗？"
+    assert set(question["criteria"]) == {"true", "false"}
+
+
+def test_build_systemone_request_maps_choice_to_criteria():
+    """choice -> choice：选项变成 criteria，标签就是键，答案原样回来。"""
+    req = DecisionRequest(
+        type="choice", question="分派给谁？", options=["billing", "technical"])
+    question = build_systemone_request(req)["questions"][SYSTEMONE_QUESTION_ID]
+    assert question["type"] == "choice"
+    assert question["criteria"] == {"A": "billing", "B": "technical"}
+
+
+def test_build_systemone_request_maps_score_to_levels():
+    """score -> score：档位就是 criteria，从低到高。
+
+    刻度是 0..max_score（和 logprobs 通道一样，含 0），
+    max_score=3 -> 四档 "0".."3"。
+    """
+    req = DecisionRequest(type="score", question="多紧急？", max_score=3)
+    question = build_systemone_request(req)["questions"][SYSTEMONE_QUESTION_ID]
+    assert question["type"] == "score"
+    assert question["criteria"] == ["0", "1", "2", "3"]
+    assert score_level_keys(req) == ["0", "1", "2", "3"]
+
+
+def test_build_systemone_request_carries_the_image():
+    req = DecisionRequest(type="yes_no", question="q", image_url="data:image/png;base64,AAA")
+    body = build_systemone_request(req)
+    assert body["files"] == ["data:image/png;base64,AAA"]
+
+
+def test_build_systemone_request_uses_the_messages_as_the_record():
+    """调用方自己拼了上下文 —— 那段对话就是"记录"。"""
+    req = DecisionRequest(
+        type="yes_no", question="q",
+        messages=[{"role": "user", "content": "你好"}])
+    body = build_systemone_request(req)
+    assert body["state"]["messages"] == [{"role": "user", "content": "你好"}]
+
+
+def test_build_systemone_request_falls_back_to_a_default_instruction():
+    """没有问题时也得给一句指令 —— 原生端点没有默认模板。"""
+    req = DecisionRequest(type="yes_no", state="s")
+    question = build_systemone_request(req)["questions"][SYSTEMONE_QUESTION_ID]
+    assert question["instructions"]
+
+
+def test_interpret_systemone_reads_a_noul_answer():
+    req = DecisionRequest(type="yes_no", question="q")
+    res = interpret_systemone({"type": "noul", "noul": 0.917}, req)
+    assert res.answer is True
+    assert res.probability == pytest.approx(0.917)
+    assert res.distribution["Y"] == pytest.approx(0.917)
+    assert res.distribution["N"] == pytest.approx(0.083)
+    assert res.type == "yes_no"
+
+
+def test_interpret_systemone_reads_a_choice_answer():
+    req = DecisionRequest(
+        type="choice", question="q", options=["billing", "technical"])
+    res = interpret_systemone(
+        {"type": "choice", "choice": "A", "probabilities": {"A": 0.7, "B": 0.3}}, req)
+    assert res.answer == "A"
+    assert res.label == "billing"
+    assert res.probability == pytest.approx(0.7)
+    assert res.distribution == {"A": pytest.approx(0.7), "B": pytest.approx(0.3)}
+
+
+def test_interpret_systemone_reads_a_score_answer():
+    """原生的 score 就是档位下标的加权平均，期望值可以直接算出来。"""
+    req = DecisionRequest(type="score", question="q", max_score=4)
+    res = interpret_systemone(
+        {"type": "score", "score": 1.8,
+         "probabilities": {"0": 0.2, "1": 0.2, "2": 0.2, "3": 0.4}}, req)
+    assert res.answer == 3
+    # 0*.2 + 1*.2 + 2*.2 + 3*.4 = 1.8
+    assert res.expectation == pytest.approx(1.8)
+    # 刻度是 0..max_score（和 logprobs 通道一样），端点没给概率的档位记 0。
+    # 档位键是整数（与 logprobs 通道一致），上线后是字符串。
+    assert set(res.distribution) == {0, 1, 2, 3, 4}
+    assert res.distribution[4] == pytest.approx(0.0)
+
+
+def test_interpret_systemone_ignores_levels_outside_the_scale():
+    """端点多给了一个档位，也不能混进分布里。"""
+    req = DecisionRequest(type="score", question="q", max_score=2)
+    res = interpret_systemone(
+        {"type": "score", "probabilities": {"0": 0.5, "1": 0.3, "2": 0.2, "3": 0.1}}, req)
+    # 刻度 0..2，"3" 落在刻度外，被丢掉；剩下的重新归一化（分布必须和为 1）。
+    assert set(res.distribution) == {0, 1, 2}
+    assert res.distribution[0] == pytest.approx(0.5)
+    assert res.distribution[1] == pytest.approx(0.3)
+    assert res.distribution[2] == pytest.approx(0.2)
+    # 0*0.5 + 1*0.3 + 2*0.2 = 0.7
+    assert res.expectation == pytest.approx(0.7)
+
+
+def test_interpret_systemone_raises_without_a_probability():
+    """端点没给概率 —— 报错，不能装作答得出来。"""
+    req = DecisionRequest(type="choice", question="q", options=["a", "b"])
+    with pytest.raises(DecisionError):
+        interpret_systemone({"type": "choice", "probabilities": {}}, req)
+
+
+# ── 6. 选项标签 ──
 
 def test_letter_labels_cover_single_and_double():
     assert letter_labels(0) == "A"

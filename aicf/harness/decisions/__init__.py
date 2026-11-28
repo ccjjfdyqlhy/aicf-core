@@ -28,16 +28,21 @@
 
 from .core import (
     DECISION_TYPES,
+    DEFAULT_INSTRUCTIONS,
+    SYSTEMONE_QUESTION_ID,
     DecisionError,
     DecisionRequest,
     DecisionResult,
     build_messages,
     build_prompt,
+    build_systemone_request,
     choice_confidence,
     interpret,
+    interpret_systemone,
     label_variants,
     letter_labels,
     normalize,
+    score_level_keys,
     token_probability,
 )
 from .service import DecisionService
@@ -58,16 +63,21 @@ from .use_cases import (
 
 __all__ = [
     "DECISION_TYPES",
+    "DEFAULT_INSTRUCTIONS",
+    "SYSTEMONE_QUESTION_ID",
     "DecisionError",
     "DecisionRequest",
     "DecisionResult",
     "build_messages",
     "build_prompt",
+    "build_systemone_request",
     "choice_confidence",
     "interpret",
+    "interpret_systemone",
     "label_variants",
     "letter_labels",
     "normalize",
+    "score_level_keys",
     "token_probability",
     "DecisionService",
     "Classification",
