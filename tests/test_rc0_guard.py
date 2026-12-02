@@ -400,7 +400,6 @@ def test_policy_denial_emits_an_audit_denied_event():
 
 
 def test_scope_denial_is_audited_with_the_scope_reason():
-    from aicf.infra.auth.base import Identity
     collector = Collector()
     identity = Identity(uid='u1', scopes=['fs.read'])
     spec = ToolSpec(name='fs.write', scopes=('fs.write',), effect='idempotent')
@@ -458,3 +457,51 @@ def test_sandbox_violation_is_audited_and_the_tool_still_runs():
     assert denied[0]['violation'] == 'path:escape'
     blocked = collector.of('tool_blocked')
     assert blocked and blocked[0]['reason'] == 'sandbox'
+
+
+def test_replayed_tool_result_keeps_its_output_shape(tmp_path):
+    """幂等回放必须还原真实输出，而不是一行 repr 字符串。
+
+    回归：结果缓存曾把 ToolResult 整体 json.dumps(default=repr) 成
+    repr 字符串，任何缓存命中（同键重复调用 / kill -9 恢复）都会把
+    这串垃圾当工具输出回喂。修法：写入前 dataclass → dict，
+    回放走 guard._as_result 的 dict 分支原样还原。
+    """
+    import asyncio
+
+    from aicf.harness.tools.base import ToolResult
+    from aicf.harness.tools.spec import ToolSpec
+    from aicf.infra.runtime import ManagedRuntime, SqliteRuntimeStore, migrate_runtime
+    from aicf.infra.store.sqlite import SqliteStore
+
+    class ReadingTool:
+        def __init__(self):
+            self.spec = ToolSpec(name='fs.read', effect='pure')
+            self.runs = 0
+
+        @property
+        def name(self):
+            return self.spec.name
+
+        async def run_async(self, **kwargs):
+            self.runs += 1
+            return ToolResult.ok({'content': 'hello', 'runs': self.runs})
+
+    store = SqliteStore(str(tmp_path / 'db.sqlite'))
+    migrate_runtime(store)
+    runtime = ManagedRuntime(SqliteRuntimeStore(store), session_id='replay-shape')
+    runtime.start_session(session_id='replay-shape')
+    guard = ToolGuard(policy=RulePolicyEngine(), telemetry=Collector(),
+                      runtime=runtime)
+    tool = ReadingTool()
+    try:
+        first = asyncio.run(guard.execute(tool, {'path': 'x'}))
+        assert first.result.output == {'content': 'hello', 'runs': 1}
+        # 同幂等键的第二次调用：不重跑，回放缓存，输出形状不变
+        second = asyncio.run(guard.execute(tool, {'path': 'x'}))
+        assert tool.runs == 1
+        assert second.reused is True
+        assert isinstance(second.result.output, dict), repr(second.result.output)
+        assert second.result.output == {'content': 'hello', 'runs': 1}
+    finally:
+        store.close()

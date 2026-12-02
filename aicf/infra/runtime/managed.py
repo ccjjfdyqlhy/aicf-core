@@ -28,7 +28,7 @@ from __future__ import annotations
 
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, is_dataclass
 from typing import Any, Callable, Optional
 
 from .checkpoint import CheckpointStore
@@ -215,7 +215,15 @@ class ManagedRuntime:
 
     def record_tool_result(self, idempotency_key: str, result: Any,
                            *, effect: str = EFFECT_PURE) -> None:
-        """在工具执行后记录结果（事件 + 幂等缓存）。"""
+        """在工具执行后记录结果（事件 + 幂等缓存）。
+
+        dataclass 结果先转成 dict：_dumps 的 default=repr 只该兜
+        「单个字段真不可序列化」的底，不该把整个 ToolResult 变成一行
+        repr 字符串 —— 否则幂等回放（kill -9 恢复 / 同键重复调用去重）
+        会把 repr 垃圾当成工具输出回喂给调用方。
+        """
+        if is_dataclass(result) and not isinstance(result, type):
+            result = asdict(result)
         intent = self._intents.get(idempotency_key, {})
         payload = {
             'idempotency_key': idempotency_key,
