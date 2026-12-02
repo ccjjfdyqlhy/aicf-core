@@ -57,6 +57,21 @@ class AgentSettings:
     default_type: str = 'general'
     system_suffix: str = ''
 
+    # ── proactive reporting ─────────────────────────────────────────
+    # When enabled, a direct child's completion also triggers one root turn
+    # so the main model can tell the user what happened.  A sub-agent report
+    # still goes to the parent's mailbox either way; this only decides whether
+    # the root model speaks without waiting for the next user message.
+    auto_report: bool = False
+    report_on_success: bool = True
+    report_on_error: bool = True
+    report_prompt: str = (
+        'A sub-agent has finished. Read the <subagent_updates> block in your '
+        'context and report the outcome to the user. State what was done, '
+        'what failed (if anything), and what happens next. Keep it concise. '
+        'Do not call more tools unless the user asks.'
+    )
+
 
 @dataclass
 class ModelInfo:

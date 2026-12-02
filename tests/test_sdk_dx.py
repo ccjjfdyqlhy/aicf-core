@@ -182,6 +182,61 @@ def test_create_agent_forwards_unknown_options_to_the_model_client():
     assert agent.spec.name == "embedded-agent"
 
 
+def test_public_surface_exposes_stateful_and_collab_symbols():
+    from aicf import (
+        AgentManager as TopAgentManager,
+        ConversationEngine as TopConversationEngine,
+        create_engine as top_create_engine,
+        create_team as top_create_team,
+    )
+    from aicf.harness import (
+        AgentManager,
+        ConversationEngine,
+        SwarmRuntime,
+        Team,
+        create_engine,
+        create_team,
+    )
+
+    assert TopConversationEngine is ConversationEngine
+    assert TopAgentManager is AgentManager
+    assert top_create_engine is create_engine
+    assert top_create_team is create_team
+    assert SwarmRuntime is not None
+    assert Team is not None
+
+
+def test_create_engine_returns_a_stateful_engine():
+    from aicf.harness import ConversationEngine, create_engine
+
+    engine = create_engine(
+        client=StubChatClient(responses=[ChatResponse(content="hi")]),
+        system_prompt="你是助手",
+        cwd=".",
+    )
+    assert isinstance(engine, ConversationEngine)
+    assert engine.assembled is not None
+    assert engine.system_prompt() == "你是助手"
+    assert engine.busy() is False
+
+
+def test_create_team_exposes_the_collaboration_surface():
+    from aicf.harness import AgentManager, Team, create_team
+
+    team = create_team(
+        client=StubChatClient(responses=[ChatResponse(content="ok")]),
+        system_prompt="你是队长",
+        auto_report=True,
+    )
+    assert isinstance(team, Team)
+    assert isinstance(team.manager, AgentManager)
+    assert team.engine.system_prompt() == "你是队长"
+    assert team.manager.config.auto_report is True
+    assert hasattr(team, "spawn")
+    assert hasattr(team, "request_report")
+    assert hasattr(team, "export_state")
+
+
 def test_create_agent_builds_budget_config():
     agent = create_agent(client=StubChatClient(responses=[ChatResponse(content="x")]),
                          budget_cap=1.5, token_cap=1000)

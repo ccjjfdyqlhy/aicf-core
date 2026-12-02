@@ -30,6 +30,20 @@ from .tools.function_tool import tool, tool_from_function
 from .tools.standard import ToolDeps, install_standard_tools
 
 
+def _make_chat_client(model: str, api_key: Optional[str],
+                      base_url: Optional[str], client: Optional[IChatClient],
+                      options: dict) -> IChatClient:
+    """Build the default OpenAI-compatible client unless one was injected."""
+    if client is not None:
+        return client
+    return OpenAICompatClient(
+        model=model,
+        api_key=api_key or "",
+        base_url=base_url or "",
+        **options,
+    )
+
+
 def _deps_to_mapping(deps: Any) -> Optional[dict]:
     """把 deps（ToolDeps 实例或 dict）转成 AgentSpec.tool_deps 能吃的 dict。
 
@@ -396,16 +410,7 @@ def create_agent(
     if mcp_servers is not None or mcp_config is not None:
         mcp = {"servers": mcp_servers or [], "config": mcp_config}
 
-    if client is None:
-        client = OpenAICompatClient(
-            model=model,
-            api_key=api_key or "",
-            base_url=base_url or "",
-            **options,          # 剩下的都是模型客户端的参数
-        )
-    elif options:
-        # 已经自带客户端时，多余参数无处可去（与旧行为一致：忽略）。
-        pass
+    client = _make_chat_client(model, api_key, base_url, client, options)
 
     return Agent(
         client=client,
@@ -429,4 +434,132 @@ def create_agent(
         profile_authorized=profile_authorized,
         agent_identity=agent_identity,
         decision_gate=decision_gate,
+    )
+
+
+def create_engine(
+    model: str = "gpt-4o-mini",
+    *,
+    api_key: Optional[str] = None,
+    base_url: Optional[str] = None,
+    client: Optional[IChatClient] = None,
+    system_prompt: str = "You are a helpful assistant.",
+    tools: Optional[Union[List[Union[Tool, Callable]], str, dict]] = None,
+    engine_config: Any = None,
+    model_info: Any = None,
+    session_store: Any = None,
+    cwd: str = "",
+    auto_start: bool = False,
+    **options: Any,
+) -> Any:
+    """Create a stateful :class:`ConversationEngine` with the same SDK wiring.
+
+    ``create_agent`` is the short-lived path: one message in, one turn out.
+    ``create_engine`` keeps the turn queue, transcript, session persistence,
+    event sink, aside/compaction and the collaboration suite alive, so an
+    application can drive a long-running session with ``engine.submit()``.
+
+    The returned engine is **not started** unless ``auto_start=True``; call
+    ``await engine.start()`` inside your event loop, or use the async context
+    helpers on ``Team``.  ``engine.assembled`` exposes the underlying
+    :class:`AssembledAgent` (useful for ``await engine.assembled.setup_mcp()``).
+    """
+    from .agent.engine import ConversationEngine
+    from .agent.engine_config import EngineConfig, ModelInfo
+
+    workspace = cwd or options.get("workspace") or "."
+    agent = create_agent(
+        model=model, api_key=api_key, base_url=base_url, client=client,
+        system_prompt=system_prompt, tools=tools, **options,
+    )
+    assembled = agent._assembled
+    if model_info is None:
+        model_info = ModelInfo(
+            id=str(getattr(assembled.loop.client, "model", model) or model),
+            provider=str(getattr(assembled.loop.client, "provider", "") or ""),
+            endpoint=str(getattr(assembled.loop.client, "base_url", "") or ""),
+            wire=str(getattr(assembled.loop.client, "wire", "") or ""),
+        )
+    if engine_config is None:
+        engine_config = EngineConfig()
+
+    engine = ConversationEngine(
+        client=assembled.loop.client,
+        registry=assembled.loop.tools,
+        store=session_store,
+        system_provider=lambda: (assembled.system_prompt()
+                                 or agent.system_prompt_text),
+        cwd=workspace,
+        model=model_info,
+        config=engine_config,
+    )
+    # Keep the assembled object reachable for MCP setup, budget/meter access
+    # and application introspection.  These are attributes on the engine,
+    # not global state.
+    engine.assembled = assembled
+    engine.sdk_agent = agent
+    if auto_start:
+        try:
+            engine.start()
+        except RuntimeError as error:
+            raise RuntimeError(
+                "create_engine(auto_start=True) must be called inside a "
+                "running event loop; use auto_start=False and await "
+                "engine.start() instead."
+            ) from error
+    return engine
+
+
+def create_team(
+    model: str = "gpt-4o-mini",
+    *,
+    api_key: Optional[str] = None,
+    base_url: Optional[str] = None,
+    client: Optional[IChatClient] = None,
+    tools: Any = (),
+    worker_tools: Any = (),
+    workers: Optional[dict] = None,
+    system_prompt: str = "",
+    max_concurrent: int = 2,
+    max_depth: int = 3,
+    auto_report: bool = False,
+    report_prompt: str = "",
+    registry: Any = None,
+    store: Any = None,
+    cwd: str = "",
+    model_info: Any = None,
+    state_path: Optional[str] = None,
+    durable_store: Any = None,
+    scheduler: Any = None,
+    resume_policy: str = 'manual',
+    **options: Any,
+) -> Any:
+    """Create a :class:`Team` (root agent + worker types) in one call.
+
+    ``Team`` starts lazily: use ``async with team:`` or ``await team.start()``.
+    ``auto_report=True`` makes a direct child's completion enqueue one root
+    turn that reports the result to the user; the default keeps the old
+    mailbox-only behavior.
+    """
+    from .agent.team import Team
+
+    client = _make_chat_client(model, api_key, base_url, client, options)
+    return Team(
+        client,
+        tools=tools,
+        worker_tools=worker_tools,
+        workers=workers,
+        system_prompt=system_prompt,
+        max_concurrent=max_concurrent,
+        max_depth=max_depth,
+        auto_report=auto_report,
+        report_prompt=report_prompt,
+        registry=registry,
+        store=store,
+        cwd=cwd,
+        model=model_info,
+        state_path=state_path,
+        durable_store=durable_store,
+        scheduler=scheduler,
+        resume_policy=resume_policy,
     )

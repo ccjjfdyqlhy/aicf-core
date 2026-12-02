@@ -36,31 +36,29 @@ from typing import Any
 _FORWARDED = frozenset(
     {
         "Agent",
+        "AgentManager",
+        "AgentRecord",
         "AgentRuntime",
+        "AgentSettings",
+        "AgentTypeSpec",
         "Conversation",
+        "ConversationEngine",
         "ConversationManager",
+        "DurableAgentStore",
+        "EngineConfig",
+        "EventSink",
         "PromptEngine",
+        "SwarmRuntime",
         "Team",
         "Tool",
         "ToolRegistry",
         "ToolResult",
         "create_agent",
+        "create_engine",
+        "create_team",
         "tool",
     }
 )
-
-
-def __getattr__(name: str) -> Any:
-    """把顶层的常用符号转发到 aicf.harness（懒加载）。"""
-    if name in _FORWARDED:
-        from aicf import harness as _harness
-
-        return getattr(_harness, name)
-    raise AttributeError(f"module 'aicf' has no attribute {name!r}")
-
-
-def __dir__() -> list[str]:
-    return sorted(set(globals()) | _FORWARDED)
 
 
 def __getattr__(name: str) -> Any:

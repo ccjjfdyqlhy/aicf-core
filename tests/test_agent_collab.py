@@ -159,6 +159,178 @@ def test_spawn_delivers_update_to_parent_mailbox():
     assert '<subagent_update agent="scout" status="completed">' in updates[0]['content']
 
 
+class ReportingClient:
+    """A content-driven client for the proactive-report test.
+
+    It is intentionally not a positional script: the root and the child share
+    one client, and the auto-report feature adds a turn that a fixed script
+    would mis-count.
+    """
+
+    model = 'stub'
+
+    def __init__(self):
+        self.calls = 0
+        self.spawned = False
+
+    async def stream(self, messages, tools=None, **kwargs):
+        self.calls += 1
+        text = ''
+        for message in reversed(messages or []):
+            content = (message.get('content') if isinstance(message, dict)
+                       else getattr(message, 'content', ''))
+            if content:
+                text = str(content)
+                break
+        if '<subagent_updates>' in text or 'sub-agent has finished' in text:
+            yield 'root acknowledges: all clear'
+            yield {'finish': 'stop'}
+        elif 'look around' in text:
+            yield 'scout report: all clear'
+            yield {'finish': 'stop'}
+        elif 'scout the area' in text and not self.spawned:
+            self.spawned = True
+            yield {'tool_calls': [{
+                'index': 0, 'id': 'c1', 'name': 'spawn_agent',
+                'arguments': '{"task_name": "scout", "message": "look around"}',
+            }]}
+            yield {'finish': 'tool_calls'}
+        else:
+            yield 'waiting for scout'
+            yield {'finish': 'stop'}
+
+    def invoke(self, messages, tools=None, **kwargs):
+        raise NotImplementedError('engine uses stream')
+
+
+def test_auto_report_wakes_the_root_after_a_direct_child_finishes():
+    """auto_report=True turns a child completion into one proactive root turn.
+
+    The mailbox is still the transport; the new part is that the root model
+    does not have to wait for the user's next message before reporting.
+    """
+    client = ReportingClient()
+    registry = _registry()
+
+    async def main():
+        root = ConversationEngine(
+            client=client, registry=registry, cwd='.', model=_model(),
+            config=EngineConfig(agents=AgentSettings(max_concurrent=3,
+                                                     auto_report=True)),
+            system_provider=lambda: 'sys')
+        manager = AgentManager(
+            client=client, registry=registry, model=_model(),
+            config=AgentSettings(max_concurrent=3, auto_report=True))
+        manager.attach(root)
+        root.start()
+        root.submit('scout the area')
+
+        async def wait_for_report():
+            # root delegates -> child answers -> the manager enqueues one
+            # report turn -> the root acknowledges it.
+            while client.calls < 4 or root.busy() or not root._work.empty():
+                await asyncio.sleep(0.01)
+
+        await asyncio.wait_for(wait_for_report(), timeout=5)
+        state = manager.export_state()
+        await manager.shutdown()
+        await root.shutdown()
+        return root, state
+
+    root, state = asyncio.run(main())
+    assert client.calls == 4
+    prompts = [str(m.get('content', '')) for m in root.conversation.committed]
+    assert any('sub-agent has finished' in text for text in prompts)
+    assert any(a['name'] == 'scout' and a['status'] == 'completed'
+               for a in state['agents'])
+
+
+def test_auto_report_can_be_disabled():
+    """The old mailbox-only behavior stays the default."""
+    client = ReportingClient()
+    registry = _registry()
+
+    async def main():
+        root = ConversationEngine(
+            client=client, registry=registry, cwd='.', model=_model(),
+            config=EngineConfig(), system_provider=lambda: 'sys')
+        manager = AgentManager(client=client, registry=registry, model=_model(),
+                               config=AgentSettings(max_concurrent=3))
+        manager.attach(root)
+        root.start()
+        root.submit('scout the area')
+        await _wait_idle(root)
+
+        async def wait_for_child():
+            while manager._agents['scout'].status not in ('completed', 'errored'):
+                await asyncio.sleep(0.01)
+        await asyncio.wait_for(wait_for_child(), timeout=5)
+        # give a wrongly-enqueued report turn time to start
+        await asyncio.sleep(0.05)
+        assert client.calls == 3
+        assert not root.busy()
+        await manager.shutdown()
+        await root.shutdown()
+
+    asyncio.run(main())
+
+
+def test_state_path_persists_completed_children(tmp_path):
+    """The optional state file keeps history across a process restart.
+
+    It is deliberately a history/visibility feature, not an implicit replay:
+    an agent that was still running is restored as ``interrupted``.
+    """
+    import json
+
+    client = ReportingClient()
+    registry = _registry()
+    state_path = tmp_path / "agents.json"
+
+    async def first_run():
+        root = ConversationEngine(client=client, registry=registry, cwd='.',
+                                  model=_model(), system_provider=lambda: 'sys')
+        manager = AgentManager(client=client, registry=registry, model=_model(),
+                               config=AgentSettings(max_concurrent=3),
+                               state_path=str(state_path))
+        manager.attach(root)
+        root.start()
+        root.submit('scout the area')
+        await _wait_idle(root)
+
+        async def wait_child():
+            while manager._agents['scout'].status not in ('completed', 'errored'):
+                await asyncio.sleep(0.01)
+        await asyncio.wait_for(wait_child(), timeout=5)
+        await manager.shutdown()
+        await root.shutdown()
+
+    asyncio.run(first_run())
+    saved = json.loads(state_path.read_text())
+    assert any(a['name'] == 'scout' and a['status'] == 'completed'
+               for a in saved['agents'])
+
+    async def second_run():
+        root = ConversationEngine(client=client, registry=registry, cwd='.',
+                                  model=_model(), system_provider=lambda: 'sys')
+        manager = AgentManager(client=client, registry=registry, model=_model(),
+                               config=AgentSettings(max_concurrent=3),
+                               state_path=str(state_path))
+        manager.attach(root)
+        rows = manager.list_agents()
+        snapshot = manager.agents_snapshot()
+        mailbox = manager.consume_mailbox(root)
+        await manager.shutdown()
+        await root.shutdown()
+        return rows, snapshot, mailbox
+
+    rows, snapshot, mailbox = asyncio.run(second_run())
+    assert any(row['name'] == 'scout' and row['status'] == 'completed'
+               for row in rows)
+    assert any(row['name'] == 'scout' for row in snapshot)
+    assert any('scout' in message for message in mailbox)
+
+
 def test_send_message_and_list():
     client = ScriptedClient([['ok', {'finish': 'stop'}]])
     registry = _registry()

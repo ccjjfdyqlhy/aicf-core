@@ -19,6 +19,7 @@ from .engine_config import (
 )
 from .engine import ConversationEngine, EngineSnapshot
 from .collab import AgentManager, AgentRecord, AgentTypeSpec
+from .durable import DurableAgentStore
 
 __all__ = [
     "AgentLoop",
@@ -48,6 +49,7 @@ __all__ = [
     "EngineSnapshot",
     "AgentManager",
     "AgentRecord",
+    "DurableAgentStore",
     "EngineConfig",
     "HoldSettings",
     "ModelInfo",

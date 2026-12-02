@@ -14,15 +14,19 @@ from __future__ import annotations
 import asyncio
 import copy
 import inspect
+import json
 import logging
+import os
 import re
 import time
 from collections import deque
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Callable, Optional
 
 from aicf.infra.models.base import IChatClient
 
+from .durable import DurableAgentStore
 from .engine import ConversationEngine
 from .engine_config import AgentSettings, EngineConfig, ModelInfo
 from ..tools.registry import AnnotatedTool, ManagedToolRegistry
@@ -54,7 +58,9 @@ class AgentRecord:
     name: str
     parent: Optional[str]
     depth: int
-    engine: ConversationEngine
+    # ``None`` only for records restored from a previous process: they are
+    # history/visibility, not live execution handles.
+    engine: Optional[ConversationEngine]
     status: str = PENDING_INIT
     final_message: str = ''
     error: str = ''
@@ -62,6 +68,72 @@ class AgentRecord:
     task: asyncio.Task | None = None
     created_at: float = field(default_factory=time.time)
     updated_at: float = field(default_factory=time.time)
+
+    # ── replay / recovery metadata ──────────────────────────
+    # These are persisted so an explicit resume can rebuild the child with
+    # the same task, profile and fork policy after a restart.
+    prompt: str = ''
+    agent_type: str = ''
+    fork_turns: Any = None
+    system: str = ''
+    attempts: int = 0
+    task_id: str = ''
+    session_name: str = ''
+    meta: dict = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, Any]:
+        """A serialisable view for logs, transports and app-side persistence.
+
+        The live engine and asyncio task are deliberately excluded: they are
+        process-local handles, not state a UI or a restart should replay.
+        ``inbox`` is copied so a caller can persist the pending updates
+        without mutating the live mailbox.
+        """
+        return {
+            'name': self.name,
+            'parent': self.parent,
+            'depth': self.depth,
+            'status': self.status,
+            'final_message': self.final_message,
+            'error': self.error,
+            'inbox': list(self.inbox),
+            'created_at': self.created_at,
+            'updated_at': self.updated_at,
+            'prompt': self.prompt,
+            'agent_type': self.agent_type,
+            'fork_turns': self.fork_turns,
+            'system': self.system,
+            'attempts': self.attempts,
+            'task_id': self.task_id,
+            'session_name': self.session_name,
+            'meta': dict(self.meta),
+        }
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any], *,
+                  engine: ConversationEngine | None = None) -> 'AgentRecord':
+        record = cls(
+            name=str(raw.get('name') or ''),
+            parent=raw.get('parent'),
+            depth=int(raw.get('depth') or 0),
+            engine=engine,
+            status=str(raw.get('status') or PENDING_INIT),
+            final_message=str(raw.get('final_message') or ''),
+            error=str(raw.get('error') or ''),
+            created_at=float(raw.get('created_at') or time.time()),
+            updated_at=float(raw.get('updated_at') or time.time()),
+            prompt=str(raw.get('prompt') or ''),
+            agent_type=str(raw.get('agent_type') or ''),
+            fork_turns=raw.get('fork_turns'),
+            system=str(raw.get('system') or ''),
+            attempts=int(raw.get('attempts') or 0),
+            task_id=str(raw.get('task_id') or ''),
+            session_name=str(raw.get('session_name') or ''),
+            meta=dict(raw.get('meta') or {}),
+        )
+        for message in raw.get('inbox') or []:
+            record.inbox.append(str(message))
+        return record
 
 
 @dataclass
@@ -161,6 +233,11 @@ class AgentManager:
     owns an inbox; a child posts one ``<subagent_update>`` block to its
     parent when it finishes, and the parent stages its mailbox as a user
     message before the next model round.
+
+    ``config.auto_report`` additionally enqueues one root turn when a direct
+    child finishes, so the main model can speak first.  ``state_path`` writes
+    an atomic JSON history; on restart completed records are restored and a
+    still-running record becomes ``interrupted`` (never replayed).
     """
 
     def __init__(self, *, client: IChatClient, registry: ManagedToolRegistry,
@@ -168,6 +245,10 @@ class AgentManager:
                  config: AgentSettings | None = None,
                  cwd: str = '',
                  store=None,
+                 state_path: str | None = None,
+                 durable_store: DurableAgentStore | None = None,
+                 scheduler: Any = None,
+                 resume_policy: str = 'manual',
                  model_resolver: Optional[Callable[
                      [str], tuple[IChatClient, ModelInfo] | None]] = None
                  ) -> None:
@@ -177,6 +258,18 @@ class AgentManager:
         self.config = config or AgentSettings()
         self._cwd = cwd
         self._store = store
+        # Optional JSON snapshot.  A restart can show what ran and what each
+        # agent reported; live asyncio tasks are never replayed implicitly.
+        self._state_path = os.fspath(state_path) if state_path else ''
+        # Optional SQLite history + mailbox.  This is the durable source the
+        # recovery scheduler reads; the JSON snapshot stays as a light export.
+        self._durable = durable_store
+        self._scheduler = scheduler
+        self._resume_policy = (resume_policy or 'manual').lower()
+        if (self._scheduler is not None
+                and hasattr(self._scheduler, 'register_executor')):
+            self._scheduler.register_executor('agent.resume',
+                                              self._scheduler_resume)
         # resolves an AgentTypeSpec's model identifier to (client, ModelInfo)
         self._model_resolver = model_resolver
         self._agent_types: dict[str, AgentTypeSpec] = {}
@@ -210,7 +303,13 @@ class AgentManager:
             name=ROOT_AGENT, parent=None, depth=0, engine=engine,
             status=RUNNING)
         engine.collab = self
+        self._restore_state()
         self.reinstall_tools()
+        if self._resume_policy == 'auto':
+            if self._scheduler is not None:
+                self.schedule_pending()
+            elif self._loop.is_running():
+                self._loop.create_task(self.resume_pending())
 
     def extra_tools(self) -> list[AnnotatedTool]:
         """Additional tools registered with the collaboration suite."""
@@ -227,6 +326,91 @@ class AgentManager:
         self._model = model
         if client is not None:
             self._client = client
+
+    # ── optional durable history ─────────────────────────────
+    def _restore_state(self) -> None:
+        """Load records from the durable store / ``state_path``.
+
+        A record that was still active when the old process died becomes
+        ``interrupted`` instead of silently pretending to be running.  The
+        app decides whether to re-spawn it; this layer never replays
+        effectful work on its own.
+        """
+        if self._durable is not None:
+            self._durable.mark_interrupted()
+            for raw in self._durable.list():
+                self._merge_restored_record(raw)
+            root = self._agents.get(ROOT_AGENT)
+            if root is not None:
+                for message in self._durable.pending(ROOT_AGENT):
+                    if message not in root.inbox:
+                        root.inbox.append(message)
+
+        if not self._state_path:
+            return
+        path = Path(self._state_path)
+        if not path.exists():
+            return
+        try:
+            data = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            logger.warning('could not read agent state %s', path, exc_info=True)
+            return
+        for raw in data.get('agents') or []:
+            if isinstance(raw, dict):
+                self._merge_restored_record(raw)
+
+    def _merge_restored_record(self, raw: dict[str, Any]) -> None:
+        name = str(raw.get('name') or '')
+        if not name:
+            return
+        if name == ROOT_AGENT:
+            root = self._agents.get(ROOT_AGENT)
+            if root is not None:
+                for message in raw.get('inbox') or []:
+                    text = str(message)
+                    if text not in root.inbox:
+                        root.inbox.append(text)
+            return
+        if name in self._agents:
+            return
+        status = str(raw.get('status') or SHUTDOWN)
+        final = str(raw.get('final_message') or '')
+        error = str(raw.get('error') or '')
+        if status in ACTIVE_STATES:
+            status = INTERRUPTED
+            final = (final or '(process restarted before this agent '
+                      'finished; re-spawn it explicitly if it is still '
+                      'needed)')
+        record = AgentRecord.from_dict({**raw, 'status': status,
+                                        'final_message': final,
+                                        'error': error}, engine=None)
+        if self._durable is not None:
+            for message in self._durable.pending(name):
+                if message not in record.inbox:
+                    record.inbox.append(message)
+        self._agents[name] = record
+
+    def _save_state(self) -> None:
+        """Persist the durable rows and (optionally) the JSON snapshot."""
+        if self._durable is not None:
+            try:
+                for record in self._agents.values():
+                    self._durable.save(record.to_dict())
+            except Exception:      # noqa: BLE001 - history never kills a turn
+                logger.warning('could not write durable agent state',
+                               exc_info=True)
+        if not self._state_path:
+            return
+        path = Path(self._state_path)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_name(path.name + '.tmp')
+            tmp.write_text(json.dumps(self.export_state(), ensure_ascii=False,
+                                      indent=2), encoding='utf-8')
+            os.replace(tmp, path)
+        except OSError:
+            logger.warning('could not write agent state %s', path, exc_info=True)
 
     # ── agent types ─────────────────────────────────────────
     def register_agent_type(self, spec: AgentTypeSpec) -> None:
@@ -246,7 +430,8 @@ class AgentManager:
         """
         self._shutdown = True
         for record in list(self._agents.values()):
-            record.engine.interrupt()
+            if record.engine is not None:
+                record.engine.interrupt()
             if record.task is not None:
                 try:
                     await asyncio.wait_for(record.task, timeout=5)
@@ -254,13 +439,14 @@ class AgentManager:
                     record.task.cancel()
             if record.status in ACTIVE_STATES:
                 record.status = SHUTDOWN    # finished agents keep their outcome
-            if record.name == ROOT_AGENT:
+            if record.name == ROOT_AGENT or record.engine is None:
                 continue
             try:
                 await record.engine.shutdown()
             except Exception:      # noqa: BLE001 - one engine must not block exit
                 logger.warning('agent %s did not shut down cleanly',
                                record.name, exc_info=True)
+        self._save_state()
 
     # ── engine-facing protocol ──────────────────────────────
     def consume_mailbox(self, engine: ConversationEngine) -> list[str]:
@@ -276,6 +462,10 @@ class AgentManager:
             return []
         messages = list(record.inbox)
         record.inbox.clear()
+        if self._durable is not None:
+            for message in self._durable.consume(record.name):
+                if message not in messages:
+                    messages.append(message)
         if messages:
             self._pending_mailbox.setdefault(id(engine), []).extend(messages)
         return messages
@@ -287,6 +477,8 @@ class AgentManager:
             return
         for message in reversed(messages):
             record.inbox.appendleft(message)
+        if self._durable is not None:
+            self._durable.requeue(record.name, messages)
 
     def settle_mailbox(self, engine: ConversationEngine) -> int:
         """Requeue the sub-agent updates a turn never put into the history.
@@ -309,9 +501,28 @@ class AgentManager:
         return len(lost)
 
     def agents_snapshot(self) -> list[dict[str, Any]]:
-        return [{'name': record.name, 'status': record.status,
-                 'live': _tail_text(record.engine) if record.engine.busy() else ''}
-                for record in self._agents.values()]
+        rows = []
+        for record in self._agents.values():
+            live = ''
+            if record.engine is not None and record.engine.busy():
+                live = _tail_text(record.engine)
+            rows.append({'name': record.name, 'status': record.status,
+                         'live': live})
+        return rows
+
+    def export_state(self) -> dict[str, Any]:
+        """Export the agent tree for logs, a UI or app-side persistence.
+
+        The result is JSON-friendly and intentionally excludes process-local
+        handles (engine, asyncio task).  An application can write it wherever
+        it keeps session state; on restart it can use it to show what ran and
+        what each agent reported, while the new process decides which work to
+        resume explicitly.
+        """
+        return {
+            'exported_at': time.time(),
+            'agents': [record.to_dict() for record in self._agents.values()],
+        }
 
     def drain_events(self, limit: int = 1_000) -> list[tuple[str, dict]]:
         out: list[tuple[str, dict]] = []
@@ -335,11 +546,15 @@ class AgentManager:
     async def spawn(self, name: str, message: str, *,
                     agent_type: str = '',
                     fork_turns: str | int | None = None,
-                    system: str = '') -> AgentRecord:
+                    system: str = '',
+                    parent: str | None = None,
+                    session_name: str | None = None,
+                    load_session: bool = False,
+                    continuation_message: str | None = None) -> AgentRecord:
         if not _TASK_NAME_RE.match(str(name)):
             raise ValueError('task_name must match ^[a-z0-9_]+$')
         name = _sanitize(name)
-        parent = self._current_name()
+        parent = _sanitize(parent) if parent else self._current_name()
         parent_record = self._agents.get(parent)
         depth = (parent_record.depth + 1) if parent_record else 0
         if not _TASK_NAME_RE.match(name):
@@ -381,33 +596,61 @@ class AgentManager:
         # without this a child never stages the messages sent to it:
         # ``send_message`` would fill an inbox nothing ever reads
         child.collab = _ChildMailbox(self)
+        session_name = (session_name
+                        or f'agent-{name}-{time.time_ns()}')
+        child.session_name = session_name
+        loaded_session = False
+        if load_session:
+            try:
+                loaded_session = bool(child.load_session(session_name))
+            except Exception:      # noqa: BLE001 - a bad session is not fatal
+                logger.warning('agent %s could not load session %s',
+                               name, session_name, exc_info=True)
         if fork_turns is None:
             fork_turns = self.config.default_fork_turns
-        if fork_turns == 'none':
+        if loaded_session:
+            history = []
+        elif fork_turns == 'none':
             history = []
         elif fork_turns == 'all':
             history = (_safe_history(parent_record.engine.request_messages())
-                       if parent_record else [])
+                       if parent_record and parent_record.engine is not None
+                       else [])
         else:
             try:
                 keep = int(fork_turns)
             except (TypeError, ValueError):
                 raise ValueError('fork_turns must be none, all or an integer')
             history = (_safe_history(parent_record.engine.request_messages())
-                       if parent_record else [])
+                       if parent_record and parent_record.engine is not None
+                       else [])
             starts = [i for i, m in enumerate(history) if m.get('role') == 'user']
             if 0 < keep < len(starts):
                 history = history[starts[-keep]:]
         child.conversation.committed.extend(history)
-        record = AgentRecord(name=name, parent=parent, depth=depth, engine=child)
+        record = AgentRecord(
+            name=name, parent=parent, depth=depth, engine=child,
+            prompt=message, agent_type=agent_type or '',
+            fork_turns=fork_turns, system=system, session_name=session_name,
+            meta={'loaded_session': loaded_session})
         self._agents[name] = record
         self._touch(record)
-        record.task = self._loop.create_task(self._run_child(record, message))
+        self._save_state()
+        run_message = (continuation_message
+                       if loaded_session and continuation_message
+                       else message)
+        if self._loop.is_running():
+            record.task = self._loop.create_task(
+                self._run_child(record, run_message))
+        else:
+            logger.warning('agent %s spawned on a non-running loop; it is '
+                           'recorded but will not execute', name)
         return record
 
     async def _run_child(self, record: AgentRecord, message: str) -> None:
         record.status = RUNNING
         self._touch(record)
+        self._save_state()
         engine = record.engine
         try:
             engine.start()
@@ -432,6 +675,137 @@ class AgentManager:
         finally:
             self._touch(record)
             self._deliver_to_parent(record)
+
+    async def resume_agent(self, name: str, *,
+                           message: str | None = None,
+                           force: bool = False) -> AgentRecord | None:
+        """Re-spawn an interrupted/historical agent explicitly.
+
+        The original task prompt, profile, fork policy and system suffix are
+        stored on the record, so a restart does not need the old engine.  A
+        live agent is returned unchanged.  By default only ``interrupted`` /
+        ``pending_init`` records are resumed; ``force=True`` re-runs a
+        completed/errored record as a new attempt.  ``None`` means there is
+        nothing to resume (unknown name / no prompt / not resumable).
+        """
+        record = self._agents.get(_sanitize(name))
+        if record is None:
+            return None
+        if record.engine is not None and record.status in ACTIVE_STATES:
+            return record
+        if not force and record.status not in (INTERRUPTED, PENDING_INIT):
+            return None
+        prompt = (message if message is not None else record.prompt).strip()
+        if not prompt:
+            logger.warning('agent %s has no stored prompt to resume', name)
+            return None
+        previous = record
+        can_load = bool(previous.session_name) and not force
+        continuation = (message.strip() if message is not None else
+                        'Continue the interrupted task from where it stopped. '
+                        'Do not repeat steps that are already complete; inspect '
+                        'the transcript and continue.')
+        resumed = await self.spawn(
+            previous.name, prompt,
+            agent_type=previous.agent_type,
+            fork_turns=previous.fork_turns,
+            system=previous.system,
+            parent=previous.parent,
+            session_name=(previous.session_name if can_load else None),
+            load_session=can_load,
+            continuation_message=continuation,
+        )
+        resumed.attempts = previous.attempts + 1
+        resumed.created_at = previous.created_at
+        resumed.task_id = previous.task_id
+        resumed.meta = {**previous.meta, **resumed.meta}
+        self._save_state()
+        self._publish('agent_event', {
+            'agent': resumed.name, 'status': 'resumed',
+            'content': f'attempt {resumed.attempts}'})
+        return resumed
+
+    async def resume_pending(self, *, parent: str | None = ROOT_AGENT,
+                             limit: int = 0) -> list[AgentRecord]:
+        """Resume every interrupted record, shallowest first.
+
+        ``parent=None`` resumes the whole tree.  The default only resumes
+        direct children, because a nested agent may depend on a parent that
+        the application wants to review first.
+        """
+        candidates = [
+            record for record in self._agents.values()
+            if record.engine is None
+            and record.status in (INTERRUPTED, PENDING_INIT)
+            and (parent is None or record.parent == parent)
+        ]
+        candidates.sort(key=lambda record: (record.depth, record.created_at))
+        if limit > 0:
+            candidates = candidates[:limit]
+        resumed: list[AgentRecord] = []
+        for record in candidates:
+            result = await self.resume_agent(record.name)
+            if result is not None:
+                resumed.append(result)
+        return resumed
+
+    def schedule_pending(self) -> list[int]:
+        """Put interrupted records on the durable TaskScheduler.
+
+        The caller owns the scheduler's lifecycle (``scheduler.start()``).
+        Each scheduler task blocks until the resumed child finishes, so a
+        crash while the child runs leaves the scheduler row in ``running``;
+        TaskScheduler resets it to ``pending`` on the next process start.
+        """
+        if self._scheduler is None or not hasattr(self._scheduler, 'schedule'):
+            return []
+        ids: list[int] = []
+        candidates = [
+            record for record in self._agents.values()
+            if record.engine is None
+            and record.status in (INTERRUPTED, PENDING_INIT)
+        ]
+        candidates.sort(key=lambda record: (record.depth, record.created_at))
+        for record in candidates:
+            task_id = self._scheduler.schedule(
+                f'agent:{record.name}', 'agent.resume',
+                {'name': record.name}, retry_delay=5.0)
+            record.task_id = str(task_id)
+            self._save_state()
+            ids.append(int(task_id))
+        return ids
+
+    def _scheduler_resume(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """TaskScheduler executor: resume one agent and wait for it.
+
+        Runs on the scheduler's thread.  The work itself is scheduled onto
+        the manager's event loop; blocking here is intentional, so the
+        scheduler row stays ``running`` until the child is genuinely done.
+        """
+        name = str((payload or {}).get('name') or '')
+        if not name:
+            return {'resumed': False, 'error': 'missing agent name'}
+        loop = self._loop
+        if loop is None or not loop.is_running():
+            return {'resumed': False,
+                    'error': 'agent manager loop is not running'}
+
+        async def run() -> dict[str, Any]:
+            record = await self.resume_agent(name)
+            if record is None:
+                return {'resumed': False, 'error': f'no resumable agent: {name}'}
+            if record.task is not None:
+                try:
+                    await record.task
+                except asyncio.CancelledError:
+                    raise
+                except Exception as error:  # noqa: BLE001 - report as result
+                    return {'resumed': True, 'agent': name,
+                            'status': record.status, 'error': str(error)}
+            return {'resumed': True, 'agent': name, 'status': record.status}
+
+        future = asyncio.run_coroutine_threadsafe(run(), loop)
+        return future.result(timeout=3_600)
 
     async def _settle_descendants(self, record: AgentRecord) -> list[str]:
         """Wait for this agent's own descendants, then take what they sent.
@@ -471,13 +845,79 @@ class AgentManager:
         if parent is None:
             return
         body = record.error or record.final_message
-        parent.inbox.append(
-            f'<subagent_update agent="{record.name}" '
-            f'status="{record.status}">\n{body}\n</subagent_update>')
+        update = (f'<subagent_update agent="{record.name}" '
+                  f'status="{record.status}">\n{body}\n</subagent_update>')
+        parent.inbox.append(update)
+        if self._durable is not None:
+            self._durable.enqueue(parent.name, update)
         self._publish('agent_event', {
             'agent': record.name, 'status': record.status, 'content': body})
         self._publish('agents_refresh', {})
         self._touch(record)
+        self._save_state()
+        self._maybe_auto_report(record, parent)
+
+    # ── proactive reporting ─────────────────────────────────
+    def request_report(self, target: str = ROOT_AGENT, *,
+                       reason: str = '') -> bool:
+        """Ask an agent to speak to the user about what its sub-agents did.
+
+        This is the explicit entry point an application uses when it wants
+        the main model to report without waiting for the next user message.
+        ``target`` defaults to the root agent.  The call only enqueues a turn;
+        the engine's own turn loop decides when it actually runs.
+        """
+        record = self._agents.get(_sanitize(target))
+        if record is None or record.engine is None:
+            return False
+        if reason.strip():
+            text = reason.strip()
+        elif record.name == ROOT_AGENT:
+            text = ('Report the latest sub-agent updates to the user. State '
+                    'what was done, what failed (if anything), and what '
+                    'happens next. Keep it concise.')
+        else:
+            text = self._format_report_prompt(record)
+        return record.engine.submit(text)
+
+    def _format_report_prompt(self, record: AgentRecord) -> str:
+        template = self.config.report_prompt or (
+            'A sub-agent has finished. Read the <subagent_updates> block in '
+            'your context and report the outcome to the user.'
+        )
+        try:
+            text = template.format(agent=record.name, status=record.status)
+        except (KeyError, ValueError):
+            text = template
+        if record.error:
+            text += f'\n\nSub-agent error: {record.error}'
+        return text
+
+    def _maybe_auto_report(self, record: AgentRecord,
+                           parent: AgentRecord) -> None:
+        """Trigger one root turn when a direct child finishes.
+
+        The update is already in the root mailbox; this only makes the root
+        model *speak first*.  Nested children do not each wake the root: their
+        report travels inside their own parent's report, exactly as the
+        mailbox contract describes.
+        """
+        if not self.config.auto_report or self._shutdown:
+            return
+        if record.parent != ROOT_AGENT:
+            return
+        if record.status == COMPLETED and not self.config.report_on_success:
+            return
+        if record.status == ERRORED and not self.config.report_on_error:
+            return
+        if record.status not in (COMPLETED, ERRORED, INTERRUPTED):
+            return
+        prompt = self._format_report_prompt(record)
+        if parent.engine.submit(prompt):
+            self._publish('agent_report_requested', {
+                'agent': record.name,
+                'status': record.status,
+            })
 
     def _publish(self, kind: str, payload: dict[str, Any]) -> None:
         """Lifecycle announcements: the transcript stream and the UI stream."""
@@ -593,6 +1033,20 @@ class AgentManager:
                     'target': {'type': 'string'}}, 'required': ['target']},
                 handler=lambda target: manager.interrupt_agent(target),
             ),
+            AnnotatedTool(
+                name='resume_agent',
+                description=('Resume an interrupted sub-agent from its stored '
+                             'prompt, optionally with a replacement message.'),
+                parameters={'type': 'object', 'properties': {
+                    'target': {'type': 'string'},
+                    'message': {'type': 'string'},
+                    'force': {'type': 'boolean',
+                              'description': 're-run a completed agent'}},
+                    'required': ['target']},
+                handler=lambda target, message=None, force=False: manager._bridge(
+                    manager.resume_agent, name=target, message=message,
+                    force=force),
+            ),
         ]
 
     # ── tool backends (run on the manager's loop) ───────────
@@ -602,9 +1056,15 @@ class AgentManager:
         if record is None:
             return {'delivered': False, 'error': f'no such agent: {target}'}
         caller = self._current_name()
-        record.inbox.append(f'From {caller}: {message}')
+        update = f'From {caller}: {message}'
+        record.inbox.append(update)
+        if self._durable is not None:
+            self._durable.enqueue(record.name, update)
         self._touch(record)
         if trigger:
+            if record.engine is None:
+                return {'delivered': True, 'turn_triggered': False,
+                        'error': 'agent is historical and cannot run a turn'}
             record.engine.submit(message)
         return {'delivered': True, 'turn_triggered': bool(trigger)}
 
@@ -614,7 +1074,10 @@ class AgentManager:
             if path_prefix and not name.startswith(path_prefix):
                 continue
             row: dict[str, Any] = {'name': record.name, 'parent': record.parent,
-                                   'status': record.status}
+                                   'status': record.status, 'depth': record.depth,
+                                   'attempts': record.attempts}
+            if record.prompt:
+                row['prompt'] = record.prompt
             if record.status == COMPLETED:
                 row['completed'] = record.final_message or None
             elif record.status == ERRORED:
@@ -657,6 +1120,8 @@ class AgentManager:
         record = self._agents.get(_sanitize(target))
         if record is None:
             return {'error': f'no such agent: {target}'}
+        if record.engine is None:
+            return {'error': 'agent is historical and has no live engine'}
         previous = record.status
         record.engine.interrupt()
         return {'previous_status': previous}
@@ -707,7 +1172,7 @@ class AgentManager:
     def _child_system(self, parent_record: AgentRecord | None,
                       extra: str, model: ModelInfo | None = None) -> str:
         parts = []
-        if parent_record is not None:
+        if parent_record is not None and parent_record.engine is not None:
             parts.append(self._parent_system(parent_record, model))
         parts.append(SUBAGENT_SYSTEM)
         if extra:

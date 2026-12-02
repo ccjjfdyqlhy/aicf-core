@@ -53,7 +53,12 @@ class Team:
         system_prompt: 队长（父 Agent）的系统提示词
         max_concurrent: 同时在跑的子 Agent 上限
         max_depth: 派生深度上限
-        registry / store / cwd: 需要自己控制底层时直接传进来
+        auto_report: 直接子 Agent 完成后，是否自动让队长向用户汇报
+        report_prompt: 自动汇报时发给队长的提示词（空 = 用 AgentSettings 默认）
+        registry / store / cwd / state_path: 需要自己控制底层时直接传进来
+        durable_store: 可选的 DurableAgentStore（SQLite 记录 + 邮箱）
+        scheduler: 可选的 TaskScheduler；用于崩后恢复待办子代理
+        resume_policy: manual（默认，显式恢复）| auto（attach 时自动恢复）
     """
 
     def __init__(
@@ -66,10 +71,16 @@ class Team:
         system_prompt: str = "",
         max_concurrent: int = 2,
         max_depth: int = 3,
+        auto_report: bool = False,
+        report_prompt: str = "",
         registry: Optional[ManagedToolRegistry] = None,
         store: Any = None,
         cwd: str = "",
         model: Any = None,
+        state_path: Optional[str] = None,
+        durable_store: Any = None,
+        scheduler: Any = None,
+        resume_policy: str = 'manual',
     ) -> None:
         self.client = client
         self.system_prompt = system_prompt
@@ -82,17 +93,24 @@ class Team:
         for item in worker_tools:
             self._register(self.registry, item, namespace="worker")
 
-        self.settings = AgentSettings(
+        settings = dict(
             team_enabled=True,
             max_concurrent=max_concurrent,
             max_depth=max_depth,
+            auto_report=auto_report,
         )
+        if report_prompt:
+            settings["report_prompt"] = report_prompt
+        self.settings = AgentSettings(**settings)
         self.manager = AgentManager(
             client=client, registry=self.registry,
             config=self.settings, cwd=cwd, store=store,
+            state_path=state_path, durable_store=durable_store,
+            scheduler=scheduler, resume_policy=resume_policy,
         )
         self.engine = ConversationEngine(
-            client=client, registry=self.registry, store=store, cwd=cwd, model=model,
+            client=client, registry=self.registry, store=store, cwd=cwd,
+            model=model, system_provider=lambda: self.system_prompt,
         )
         self._started = False
         self._reply = ""
@@ -200,3 +218,61 @@ class Team:
     def agents_snapshot(self) -> Optional[list[dict]]:
         """当前团队成员的状态快照（名字、状态、深度）。"""
         return self.engine.agents_snapshot()
+
+    # ── 用法三：把团队当门面 / 后台委派 ─────────────────────────────
+
+    async def spawn(self, name: str, message: str, **kwargs: Any) -> Any:
+        """在已启动的团队里创建一个后台子 Agent，立即返回。
+
+        与 ``Team.run`` 不同，这里不等待子 Agent 完成；它跑在自己的
+        asyncio task 里，父 Agent 可以继续 ``submit`` 新消息或再 spawn。
+        """
+        await self.start()
+        return await self.manager.spawn(name, message, **kwargs)
+
+    def request_report(self, reason: str = "") -> bool:
+        """让队长现在向用户汇报（通常由子 Agent 完成事件触发）。"""
+        return self.manager.request_report(reason=reason)
+
+    def list_agents(self, path_prefix: Optional[str] = None) -> list[dict]:
+        """列出当前团队里的 Agent 及其状态。"""
+        return self.manager.list_agents(path_prefix)
+
+    def drain_activity(self, limit: int = 2000) -> list[tuple[str, dict]]:
+        """取走子 Agent 的完整活动流（delta / tool / usage / 生命周期）。"""
+        return self.manager.drain_activity(limit)
+
+    async def wait_agent(self, timeout_ms: Optional[int] = None) -> dict:
+        """等待任意 Agent 产生新活动，或超时返回。"""
+        return await self.manager.wait_for_activity(timeout_ms)
+
+    def send_message(self, target: str, message: str,
+                     trigger: bool = False) -> dict:
+        """向团队内某个 Agent 的邮箱投递消息。"""
+        return self.manager.send_message(target, message, trigger=trigger)
+
+    def interrupt_agent(self, target: str) -> dict:
+        """中断某个正在运行的子 Agent。"""
+        return self.manager.interrupt_agent(target)
+
+    async def resume_agent(self, name: str, *,
+                           message: Optional[str] = None,
+                           force: bool = False) -> Any:
+        """显式恢复一个 interrupted/historical 子 Agent。"""
+        await self.start()
+        return await self.manager.resume_agent(name, message=message,
+                                               force=force)
+
+    async def resume_pending(self, *, parent: Optional[str] = "root",
+                             limit: int = 0) -> list:
+        """恢复当前团队里所有可恢复的记录。"""
+        await self.start()
+        return await self.manager.resume_pending(parent=parent, limit=limit)
+
+    def schedule_pending(self) -> list[int]:
+        """把待恢复记录交给持久 TaskScheduler（由调用方 start()）。"""
+        return self.manager.schedule_pending()
+
+    def export_state(self) -> dict:
+        """导出可序列化的团队状态（不含 live engine/task）。"""
+        return self.manager.export_state()

@@ -71,7 +71,22 @@ from .context_assembly import (
     SEG_TAIL,
 )
 from .todo import TodoItem, TodoPlan, TodoStore, default_todo_path
-from .sdk import Agent, create_agent, tool
+from .sdk import Agent, create_agent, create_engine, create_team, tool
+from .agent import (
+    AgentManager,
+    AgentRecord,
+    AgentTypeSpec,
+    AgentSettings,
+    ConversationEngine,
+    DurableAgentStore,
+    EngineConfig,
+    EngineSnapshot,
+    EventSink,
+    EVENT_KINDS,
+    ModelInfo,
+)
+from .agent.swarm import Blackboard, SwarmMember, SwarmRunResult, SwarmRuntime
+from .agent.modes import AgentMode, ModeState
 from .agent.team import Team
 
 __version__ = "1.0.2"
@@ -103,8 +118,27 @@ __all__ = [
     "ParseResult",
     "Agent",
     "create_agent",
+    "create_engine",
+    "create_team",
     "tool",
     "Team",
+    "AgentManager",
+    "AgentRecord",
+    "AgentTypeSpec",
+    "AgentSettings",
+    "ConversationEngine",
+    "DurableAgentStore",
+    "EngineConfig",
+    "EngineSnapshot",
+    "EventSink",
+    "EVENT_KINDS",
+    "ModelInfo",
+    "Blackboard",
+    "SwarmMember",
+    "SwarmRunResult",
+    "SwarmRuntime",
+    "AgentMode",
+    "ModeState",
     "policy",
     "orchestrator",
     "models",
