@@ -694,3 +694,31 @@ tbody td strong { color: var(--text); font-weight: 600; }
   body { background: #fff; color: #111; }
   .topbar, .copy { display: none; }
 }
+
+/* ───────────────────────── HERO WIREFRAME FILLING CUBE ───────────────────────── */
+
+.cyber-cube-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.cyber-cube-bg canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+/* Keep topbar above canvas, and page sections readable above background cube */
+.topbar { z-index: 50; }
+main { position: relative; z-index: 2; }
+.section { position: relative; }
+.section-alt { background: rgba(15, 19, 27, 0.86); }
+.section:not(.section-alt) { background: rgba(11, 14, 20, 0.72); }
+.hero { background-color: transparent; }
+
+/* Keep original headline alignment unchanged */
+.hero-head-copy {
+  position: relative;
+}
