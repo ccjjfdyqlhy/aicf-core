@@ -247,3 +247,95 @@ def test_decision_service_holds_provider_context():
     assert res.answer is True
     assert res.probability == pytest.approx(0.9)
     assert events == ["enter", "decide", "exit"]
+
+
+# ── 模型发现：决策头元数据优先 ──
+
+def _write_gguf(path: Path, metadata: dict) -> Path:
+    """写一个只带头部（没有张量）的最小 GGUF。与 test_decision_gguf_meta
+    的写入器同构，这里只用到字符串值。"""
+    import struct
+
+    def w_str(text: str) -> bytes:
+        raw = text.encode("utf-8")
+        return struct.pack("<Q", len(raw)) + raw
+
+    out = bytearray()
+    out += b"GGUF"
+    out += struct.pack("<I", 3)          # version
+    out += struct.pack("<Q", 0)          # tensor count
+    out += struct.pack("<Q", len(metadata))
+    for key, value in metadata.items():
+        out += w_str(key)
+        out += struct.pack("<I", 8) + w_str(value)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(bytes(out))
+    return path
+
+
+def test_resolve_decision_model_prefers_decision_head(tmp_path):
+    """同名目录里有 jev 名字的 VL 模型和带决策头的 h2o 模型时，必须选 h2o。
+
+    "文件名含 jev" 是旧启发式 —— JEV-27B-VL 这类视觉对话模型同样带这个名字，
+    但它没有决策头，拿它跑单前向判定 = 白白加载 16.5G。
+    """
+    from aicf.infra.resources.decision_service import resolve_decision_model
+
+    _write_gguf(tmp_path / "JEV-27B-VL" / "JEV-27B-VL.Q4_K_M.gguf",
+                {"general.architecture": "qwen35"})
+    _write_gguf(tmp_path / "h2o-lightning-4b" / "h2o-lightning-4b-Q8_0.gguf",
+                {"qwen35.decision.type": "h2o-lightning"})
+
+    cfg = DecisionConfig(model_root=str(tmp_path))
+    model = resolve_decision_model(cfg)
+    assert "h2o-lightning" in model.model_path
+    assert model.mmproj_path is None
+
+
+def test_resolve_decision_model_falls_back_to_jev_name(tmp_path):
+    """没有决策头元数据的旧权重 → 保留"文件名含 jev"的回退。"""
+    from aicf.infra.resources.decision_service import resolve_decision_model
+
+    _write_gguf(tmp_path / "JEV-27B-VL" / "JEV-27B-VL.Q4_K_M.gguf",
+                {"general.architecture": "qwen35"})
+    _write_gguf(tmp_path / "GGUF" / "Qwen3-8B-Q8_0.gguf",
+                {"general.architecture": "qwen3"})
+
+    cfg = DecisionConfig(model_root=str(tmp_path))
+    model = resolve_decision_model(cfg)
+    assert "JEV-27B-VL" in model.model_path
+
+
+def test_resolve_decision_model_scans_app_model_root(tmp_path):
+    """model_root 为空 → 用 infra 默认根；给了 → 只扫应用指定的根。"""
+    from aicf.infra.resources.decision_service import (
+        DecisionUnavailable, resolve_decision_model)
+
+    _write_gguf(tmp_path / "h2o" / "h2o-lightning-4b-Q8_0.gguf",
+                {"qwen35.decision.type": "h2o-lightning"})
+    cfg = DecisionConfig(model_root=str(tmp_path))
+    assert "h2o" in resolve_decision_model(cfg).model_path
+
+    empty = tmp_path / "nothing-here"
+    empty.mkdir()
+    with pytest.raises(DecisionUnavailable):
+        resolve_decision_model(DecisionConfig(model_root=str(empty)))
+
+
+def test_build_launcher_uses_explicit_binary(tmp_path, monkeypatch):
+    """cfg.binary_path 优先于自动探测 —— 决策头架构需要特定的 llama.cpp
+    构建，同机的默认二进制未必能用。"""
+    from aicf.infra.resources import decision_service as ds
+
+    fake_bin = tmp_path / "custom" / "llama-server"
+    fake_bin.parent.mkdir(parents=True)
+    fake_bin.write_text("#!/bin/sh\n")
+    fake_bin.chmod(0o755)
+    _write_gguf(tmp_path / "h2o" / "h2o-lightning-4b-Q8_0.gguf",
+                {"qwen35.decision.type": "h2o-lightning"})
+
+    cfg = DecisionConfig(model_root=str(tmp_path),
+                         binary_path=str(fake_bin), log_file="")
+    launcher = ds.build_decision_launcher(cfg)
+    # last_command 在真正 start 后才有值 —— 断言构建出来的启动配置里的二进制
+    assert Path(launcher.config.binary_path).resolve() == fake_bin.resolve()

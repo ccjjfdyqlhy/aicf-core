@@ -48,6 +48,7 @@ from typing import Any, Iterator, Optional
 
 from aicf.infra.decision.backends import pool_decision_client
 from aicf.infra.decision.client import DecisionClient, DecisionUnavailable
+from aicf.infra.decision.gguf_meta import has_decision_head
 from aicf.infra.decision.jev import (
     DEFAULT_CTX_SIZE,
     DEFAULT_PORT,
@@ -93,11 +94,19 @@ class DecisionConfig:
     idle_timeout: int = 900
     load_timeout: int = 600
     request_timeout: int = 120
-    #: Explicit main model (empty means the JEV directory is scanned).
+    #: Explicit main model (empty means the model root is scanned).
     model_path: str = ""
     #: Explicit vision projector (empty means it is paired with the main
     #: model in the same directory).
     mmproj_path: str = ""
+    #: Scan root for model discovery (empty means the infra default,
+    #: DSN_JEV_MODEL_ROOT / JEV_MODEL_ROOT, then ~/qwen_weights). Apps pass
+    #: their own weights location here — infra never guesses paths.
+    model_root: str = ""
+    #: Explicit llama-server binary (empty means the auto detection). Decision
+    #: heads need a build that implements the architecture — the same machine
+    #: often has several builds and only one supports h2o-lightning.
+    binary_path: str = ""
     #: Keep the KV cache in system memory instead of VRAM.
     no_kv_offload: bool = False
     #: Log file for the server process (empty means no file).
@@ -119,8 +128,9 @@ def resolve_decision_model(cfg: DecisionConfig) -> JevModel:
     Priority:
       1. an explicit model_path in the config, which pairs with the mmproj in
          the same directory;
-      2. otherwise the JEV root is scanned and the entry that looks like the
-         main model is picked.
+      2. otherwise the model root is scanned: a file carrying a decision
+         head (``<arch>.decision.type`` metadata) wins, then the legacy
+         "filename mentions JEV" heuristic, then the first entry.
     """
     explicit = (cfg.model_path or "").strip()
     if explicit:
@@ -144,13 +154,30 @@ def resolve_decision_model(cfg: DecisionConfig) -> JevModel:
             directory=os.path.basename(os.path.dirname(model_path)),
         )
 
-    models = scan_jev_models()
+    models = scan_jev_models((cfg.model_root or "").strip() or None)
     if not models:
         raise DecisionUnavailable(
             "no JEV decision model found on this machine, "
-            "set DECISION_MODEL_PATH to a GGUF file")
-    # Prefer a main model whose file name mentions JEV, the others are usually
-    # drafts or qlora derivatives.
+            "set model_path in the decision config (or DSN_JEV_MODEL_ROOT "
+            "to a directory containing a decision GGUF)")
+    # Prefer a file that actually carries a decision head — the GGUF metadata
+    # key ``<arch>.decision.type`` (e.g. ``qwen35.decision.type =
+    # "h2o-lightning"``) is the machine readable "this file is a System-1
+    # decision model" mark. A name containing "jev" used to be the signal,
+    # but vision chat models converted from the same JEV codebase carry the
+    # name too (JEV-27B-VL) while having no decision head — picking them
+    # here would load a 16.5G VL model for one-forward-pass judgements.
+    # The name heuristic stays as the legacy fallback for files converted
+    # before the metadata existed.
+    marked = [m for m in models if has_decision_head(m.model_path)]
+    if marked:
+        if len(marked) > 1:
+            logger.info(
+                "%d decision-head models found under %s; using %s "
+                "(set model_path to disambiguate)",
+                len(marked), (cfg.model_root or "the model root"),
+                os.path.basename(marked[0].model_path))
+        return marked[0]
     for m in models:
         if "jev" in os.path.basename(m.model_path).lower():
             return m
@@ -185,10 +212,13 @@ def build_decision_config(cfg: DecisionConfig, model: JevModel, binary: str) -> 
 def build_decision_launcher(cfg: DecisionConfig) -> LlamaServerLauncher:
     """Build the lifecycle manager for the llama-server process."""
     model = resolve_decision_model(cfg)
-    binary = resolve_decision_binary()
+    # cfg.binary_path wins, then DSN_JEV_BIN, then the well known location.
+    binary = resolve_binary((cfg.binary_path or "").strip() or None)
     if not binary:
         raise DecisionUnavailable(
             "no llama-server binary found (JEV needs the system llama.cpp build)")
+    if not (cfg.binary_path or "").strip():
+        logger.info("the decision llama-server binary was auto-detected: %s", binary)
     log_file = (cfg.log_file or "").strip()
     if log_file:
         try:

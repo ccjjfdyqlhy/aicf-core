@@ -57,6 +57,14 @@ class ResourceKind(str, Enum):
     #: shape as the VLM: start on demand, keep the lease alive, reclaim it
     #: when idle. It is listed here because it really is in use.
     DECISION = "decision"
+    #: A local embedding model served by llama-server (--embeddings). Small
+    #: (a few hundred MB), but sits on hot paths (memory recall, semantic
+    #: cache) where a desktop tool being closed breaks the whole turn.
+    EMBEDDING = "embedding"
+    #: A local small chat model served by llama-server (OpenAI compatible
+    #: /v1/chat/completions) — the "instant / summarizer / judge" class of
+    #: backends that apps otherwise lean on a desktop tool (LM Studio) for.
+    CHAT = "chat"
 
 
 @dataclass
