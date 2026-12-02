@@ -153,3 +153,62 @@ def test_the_error_carries_the_http_status_code(fake_server):
     with pytest.raises(DecisionUnavailable) as excinfo:
         client._post_json("/v1/systemone", {})
     assert excinfo.value.status_code == 501
+
+
+# ── 通道切换：decision-only 构建必须自动路由到 /v1/systemone ──
+
+def test_decide_routes_to_systemone_on_501():
+    """candidates 通道 501（decision-only 构建拒绝文本生成）→ decide 必须把
+    同一请求走 systemone 通道并用同一套语义读回，而不是降级。"""
+    from aicf.harness.decisions import DecisionService
+    from aicf.infra.decision.client import DecisionUnavailable, RawSystemOne
+
+    calls = {"candidates": 0, "systemone": 0}
+
+    class _Client:
+        model = "h2o-lightning-4b"
+
+        def candidates(self, messages, **kw):
+            calls["candidates"] += 1
+            raise DecisionUnavailable(
+                "/v1/chat/completions returned HTTP 501: "
+                '{"error":{"message":"This model is a decision model without '
+                'text generation, use /v1/systemone"}}',
+                status_code=501)
+
+        def systemone(self, body, timeout=None):
+            calls["systemone"] += 1
+            assert body["questions"]["q1"]["type"] == "noul"
+            return RawSystemOne(
+                answers={"q1": {"type": "noul", "noul": 0.93,
+                                "confidence": 0.86}},
+                model=self.model,
+                latency_ms=1.0,
+            )
+
+    svc = DecisionService(lambda: _Client())
+    res = svc.decide_yes_no("这段话是否在对助手说话", "帮我设个闹钟")
+    assert calls == {"candidates": 1, "systemone": 1}
+    assert res.answer is True
+    assert res.probability == pytest.approx(0.93)
+    assert res.type == "yes_no"
+
+
+def test_decide_does_not_route_on_other_status():
+    """非 501 的失败（连接拒绝等）必须照常抛出 —— 只有决策头构建才换通道。"""
+    import pytest as _pytest
+    from aicf.harness.decisions import DecisionService
+    from aicf.infra.decision.client import DecisionUnavailable
+
+    class _Client:
+        model = "x"
+
+        def candidates(self, messages, **kw):
+            raise DecisionUnavailable("connection refused", status_code=0)
+
+        def systemone(self, body, timeout=None):  # pragma: no cover
+            raise AssertionError("不应走到 systemone 通道")
+
+    svc = DecisionService(lambda: _Client())
+    with _pytest.raises(DecisionUnavailable):
+        svc.decide_yes_no("问题", "状态")

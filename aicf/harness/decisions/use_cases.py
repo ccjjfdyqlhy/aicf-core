@@ -291,6 +291,64 @@ def detect_crisis(text: str, decider: Decider, *, threshold: float = 0.7) -> Cri
     )
 
 
+# -- engagement gate --
+
+@dataclass
+class EngagementReading:
+    """Whether an always-on listener should engage with what it just heard.
+
+    The device-side microphone hears everything in the room; most of it is
+    not addressed to the assistant. This reading carries the gate's verdict
+    plus the probability so the caller can log and tune the threshold.
+    """
+
+    engage: bool = False
+    probability: float = 0.0
+    confident: bool = False
+    degraded: bool = False
+    reason: str = ""
+
+    def to_dict(self) -> dict:
+        return {
+            "engage": self.engage,
+            "probability": round(self.probability, 6),
+            "confident": self.confident,
+            "degraded": self.degraded,
+            "reason": self.reason,
+        }
+
+
+def should_engage(transcript: str, decider: Decider, *,
+                  threshold: float = 0.8,
+                  extra_context: str = "") -> EngagementReading:
+    """Decide whether overheard speech is addressed to the assistant.
+
+    For always-on voice: the listener must pick the few utterances worth a
+    reply out of a stream of room noise. Pass what the assistant knows about
+    the moment (was it just speaking, what was the previous exchange) through
+    ``extra_context`` — a bare "再讲一遍" only makes sense with that context.
+
+    Degraded → engage=False: an unavailable decision model must never make
+    the assistant talk to nobody.
+    """
+    gate = DecisionGate(
+        "这段话是否在对助手说话或需要助手回应"
+        "（提问、请求、继续刚才的对话、称呼或代词指代助手），"
+        "而不是对旁人说话、自言自语或环境串音？",
+        threshold=threshold,
+        name="engage",
+    )
+    state = (extra_context + "\n" if extra_context else "") + (transcript or "")
+    out = gate.evaluate(state, decider=decider)
+    return EngagementReading(
+        engage=out.value,
+        probability=out.probability,
+        confident=out.confident,
+        degraded=out.degraded,
+        reason=out.reason,
+    )
+
+
 # -- tool routing --
 
 @dataclass

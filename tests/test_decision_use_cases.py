@@ -26,6 +26,7 @@ from aicf.harness.decisions.use_cases import (  # noqa: E402
     needs_retrieval,
     probe_emotion,
     route_tool,
+    should_engage,
 )
 
 
@@ -101,6 +102,34 @@ def test_detect_crisis_degrades_without_raising():
     out = detect_crisis("你好", _boom)
     assert out.degraded is True
     assert out.is_crisis is False
+
+
+# ── 介入门 ──
+
+def test_should_engage_flags_addressed_speech():
+    out = should_engage("帮我设个明早八点的闹钟", _fixed(yes=0.95))
+    assert out.engage is True
+    assert out.degraded is False
+
+
+def test_should_engage_passes_extra_context_through():
+    """上下文（刚才谁在说话）必须拼进 state，否则「再讲一遍」没法判。"""
+    seen = {}
+
+    def _spy(req):
+        seen["state"] = req.state
+        return _fixed(yes=0.95)(req)
+
+    should_engage("再讲一遍", _spy, extra_context="助手刚播报完天气预报")
+    assert "再讲一遍" in seen["state"]
+    assert "天气预报" in seen["state"]
+
+
+def test_should_engage_degraded_means_not_engaging():
+    """决策模型不可用 → 不介入（fail-closed），绝不对着空气说话。"""
+    out = should_engage("有人在说话吗", _boom)
+    assert out.degraded is True
+    assert out.engage is False
 
 
 # ── 工具路由 ──

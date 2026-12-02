@@ -27,11 +27,14 @@ from typing import Callable, Iterator, Optional, Union
 from aicf.infra.decision.client import DecisionClient, DecisionUnavailable
 
 from .core import (
+    SYSTEMONE_QUESTION_ID,
     DecisionError,
     DecisionRequest,
     DecisionResult,
     build_messages,
+    build_systemone_request,
     interpret,
+    interpret_systemone,
 )
 
 logger = logging.getLogger("DecisionService")
@@ -73,10 +76,26 @@ class DecisionService:
         with self._acquire() as client:
             if not req.model and client.model:
                 req.model = client.model
-            raw = client.candidates(
-                build_messages(req),
-                image_url=req.image_url or "",
-            )
+            try:
+                raw = client.candidates(
+                    build_messages(req),
+                    image_url=req.image_url or "",
+                )
+            except DecisionUnavailable as e:
+                # ── 通道切换：decision-only 构建只认 /v1/systemone ──
+                # h2o-lightning 这类带决策头的权重，llama-server 会直接拒绝
+                # 文本生成通道（HTTP 501 "use /v1/systemone"）—— 501 是客户端
+                # 文档里约定的切换信号，把同一个请求走原生命中决策端点，
+                # 用同一套语义读回结果。
+                if getattr(e, "status_code", 0) != 501:
+                    raise
+                sraw = client.systemone(build_systemone_request(req))
+                answer = sraw.answers.get(SYSTEMONE_QUESTION_ID) or {}
+                return interpret_systemone(
+                    answer, req,
+                    model=sraw.model or req.model,
+                    latency_ms=sraw.latency_ms,
+                )
             return interpret(raw.candidates, req, model=raw.model, latency_ms=raw.latency_ms)
 
     # ── convenience wrappers ──

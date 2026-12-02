@@ -15,8 +15,8 @@
 #     distribution, confidence.
 #   * ``service``   - facade: joins the transport (infra/decision) with the
 #     semantics.
-#   * ``use_cases`` - use cases: emotion, crisis, tool routing, retrieval gate,
-#     generic classification.
+#   * ``use_cases`` - use cases: emotion, crisis, engagement, tool routing,
+#     retrieval gate, generic classification.
 #
 # ## Layering
 #
@@ -52,6 +52,7 @@ from .use_cases import (
     DecisionGate,
     Decider,
     EmotionReading,
+    EngagementReading,
     GateOutcome,
     ToolRoute,
     classify,
@@ -59,6 +60,7 @@ from .use_cases import (
     needs_retrieval,
     probe_emotion,
     route_tool,
+    should_engage,
 )
 
 __all__ = [
@@ -85,6 +87,7 @@ __all__ = [
     "DecisionGate",
     "Decider",
     "EmotionReading",
+    "EngagementReading",
     "GateOutcome",
     "ToolRoute",
     "classify",
@@ -92,4 +95,5 @@ __all__ = [
     "needs_retrieval",
     "probe_emotion",
     "route_tool",
+    "should_engage",
 ]
