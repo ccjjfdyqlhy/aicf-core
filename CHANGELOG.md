@@ -10,6 +10,8 @@
 
 ## [Unreleased]
 
+## [1.0.3] - 2026-12-02
+
 ### Added
 
 - Restored the stateful multi-agent layer (`ConversationEngine`, `AgentManager`, `Team`, `SwarmRuntime`, `EventSink`, `AgentMode`) and re-exported it from `aicf.harness` / `aicf`.
@@ -20,6 +22,12 @@
 - Explicit recovery: `AgentManager.resume_agent` / `resume_pending`, `Team.resume_agent` / `resume_pending`, and `resume_policy="auto"`.
 - `TaskScheduler` integration: `AgentManager(scheduler=...)` + `schedule_pending()` keeps recovery rows in `infra/tasks`; a crashed `running` row is reset to `pending` by `TaskScheduler` and resumed on the manager loop.
 - `examples/async_agents.py`: offline demo of a responsive root model, background child, and automatic report.
+- Decision engagement gate (`should_engage`) and `/v1/systemone` fallback when a decision-only model rejects text generation with HTTP 501.
+- `ResourceKind` gains `embedding` and `chat`; decision model discovery prefers GGUF decision-head metadata before the legacy "jev" filename heuristic.
+
+### Fixed
+
+- `ManagedRuntime` keeps dataclass tool results as dicts on idempotent replay instead of feeding a `repr` string back to the model.
 
 ## [1.0.2] - 2026-11-28
 

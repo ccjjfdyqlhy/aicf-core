@@ -19,6 +19,7 @@ tests/*.wav
 instances/models/*
 __pycache__/*
 .env
+.env.bak-*
 # installer.py 创建的虚拟环境与可编辑安装产物 —— 不忽略的话，
 # 装完之后 git status 就会变脏，installer 的自动切分支会被拒绝。
 .venv/
