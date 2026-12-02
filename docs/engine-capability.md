@@ -31,6 +31,12 @@ an application. Application tools remain in the `aicf-ui` repository.
 | partial commit of interrupted turns (tool results kept, repaired) | `engine.py` (`_commit_partial`) | done |
 | 30s session checkpoints + `__last__` resume | `engine.py` + `transcript.py` | done |
 | mailboxes, delegation, wait/interrupt for sub-agent teams | `aicf/harness/agent/collab.py` (`AgentManager`) | done |
+| stateful engine from the SDK | `sdk.create_engine(...)` → `ConversationEngine` | done |
+| one-line team + background delegation | `sdk.create_team(...)`, `Team.spawn/request_report/export_state` | done |
+| proactive report when a direct child finishes | `AgentSettings.auto_report`, `AgentManager.request_report` | done |
+| durable agent records + mailbox | `AgentManager(durable_store=..., state_path=...)` | done (SQLite/JSON; no implicit replay) |
+| restart recovery | `AgentManager.resume_agent` / `resume_pending` / `resume_policy` | done (explicit or auto) |
+| durable recovery scheduling | `AgentManager(scheduler=TaskScheduler(...))` / `schedule_pending` | done |
 
 Test coverage lives beside each layer: `tests/test_orchestrator_gaps.py`,
 `test_harness_utilities.py`, `test_tools_runtime.py`,
@@ -61,40 +67,97 @@ What `create_agent` / `AgentSpec` / `AgentRuntime` can drive today:
 - mcp servers via config, standard harness tools
 - a stateless agent: `chat` / `run` / `chat_stream` with a flat `Conversation`
 
-What the sdk cannot express yet:
+The SDK now exposes both shapes:
 
-1. No engine. `ConversationEngine` is the stateful stack (turn queue, aside,
-   compaction modes, sessions, transcript, collab), but `sdk.py` exposes only
-   the short-lived `AgentLoop` stack. `AgentRuntime` even rebuilds the loop
-   per run, which is the opposite of stateful.
-2. `AgentSpec` has no fields for `EngineConfig`, an `EventSink`, a session
-   store, `allowed_tools`, an agent name, or a fork of history - the exact
-   wiring an application does by hand today.
-3. No effort dial. `effort_stream_params` is engine-level knowledge; a bare
-   `create_agent` cannot say "high effort on the responses wire".
-4. No prompt cache key. The stable-prefix fingerprint lives in
-   `ManagedConversation`; the sdk never computes or sends one.
-5. Event vocabulary mismatch. `StreamEvent` (the loop's output) has 9 kinds;
-   the engine emits the 29-kind vocabulary a session UI needs. Consumers of
-   `sdk.py` cannot observe compaction, aside, queueing or tool output.
-6. No collaboration. `AgentManager` is usable directly but invisible to the
-   sdk surface.
+| entry point | shape | use it when |
+|---|---|---|
+| `create_agent(...)` | short-lived `AgentLoop` + flat `Conversation` | one message in, one turn out |
+| `AgentRuntime` | stateless one-shot wrapper | scripts and simple embeddings |
+| `create_engine(...)` | `ConversationEngine` with turn queue, transcript, sessions, engine events and collab | a long-running interactive session |
+| `create_team(...)` | `Team` (root engine + `AgentManager`) | the root model should delegate to background sub-agents |
 
-## minimal sdk extension
+`create_engine` reuses the same client/tool/mcp/budget assembly as
+`create_agent`. It returns an **unstarted** engine by default; call
+`await engine.start()` inside the event loop, or pass `auto_start=True` from
+inside a running loop. `engine.assembled` is the underlying
+`AssembledAgent`, so `await engine.assembled.setup_mcp()` remains available.
 
-Smallest change that closes the gap without disturbing the stateless path:
+`create_team` starts lazily (`async with team:` or `await team.start()`). The
+team surface now includes:
 
-- `AgentSpec` grows optional fields: `engine_config`, `event_sink`,
-  `session_store`, `allowed_tools`, `agent_name`, `effort`.
-- `sdk.py` gains `create_engine(...)` beside `create_agent(...)`: same
-  argument shape, returns a started `ConversationEngine` wired to the
-  assembled registry, mcp manager and system prompt builder. `chat_stream`
-  style consumers keep working; stateful consumers get the full event
-  vocabulary and sessions.
-- `AgentRuntime` stays as-is, documented for stateless one-shot use.
+```python
+team.submit("keep talking to the user")       # non-blocking turn
+await team.spawn("researcher", "dig into X")  # background child, returns now
+team.list_agents()                            # status snapshot
+team.drain_activity()                         # child deltas/tools/usage
+await team.wait_agent(timeout_ms=5000)        # wait for any activity
+team.request_report("...")                    # ask the root to speak now
+team.export_state()                           # JSON-friendly history
+```
 
-Nothing else in the sdk needs to move: clients, tools, mcp and budget are
-already injection points the engine reuses directly.
+With `auto_report=True`, a direct child's completion enqueues one root turn
+so the main model reports without waiting for the user's next message. The
+default remains mailbox-only (the root sees the update at its next turn).
+
+### Durable recovery
+
+`AgentManager(state_path="...")` still writes a light JSON snapshot, but the
+recovery source is `DurableAgentStore` (SQLite):
+
+```python
+from aicf.harness import AgentManager, DurableAgentStore, create_team
+from aicf.infra.tasks import TaskScheduler
+
+store = DurableAgentStore("~/.aicf/agents.db")
+scheduler = TaskScheduler("~/.aicf/agents-tasks.db")
+
+team = create_team(
+    client=client,
+    durable_store=store,
+    scheduler=scheduler,
+    resume_policy="manual",   # or "auto"
+)
+```
+
+What is persisted:
+
+- the original prompt, agent type, fork policy and system suffix;
+- status / final report / error / attempt count;
+- the child session name, so a saved transcript can be reloaded on resume;
+- the parent→child tree;
+- undelivered mailbox messages (survive a restart and are consumed by the
+  root's next turn).
+
+On restart, every row that was `pending_init`/`running` is opened as
+`interrupted`; nothing is replayed implicitly. Recovery is explicit:
+
+```python
+await manager.resume_agent("scout")          # rebuild from the stored prompt
+await manager.resume_pending()               # all direct interrupted children
+manager.schedule_pending()                   # hand them to TaskScheduler
+```
+
+`resume_policy="auto"` performs the same step during `attach`. If a
+`TaskScheduler` is wired, each recovery is a durable scheduler row: the
+scheduler row stays `running` until the child actually finishes, and
+`TaskScheduler` resets a crashed `running` row to `pending` on the next
+process start. Effectful tool calls still go through `ToolGuard` +
+`ManagedRuntime`; a resume never silently replays an effectful call whose
+outcome is unknown.
+
+### Remaining limits
+
+1. `AgentSpec` still has no declarative fields for `EngineConfig`,
+   `EventSink`, `allowed_tools` or an `agent_name`; `create_engine` passes
+   them as factory arguments.
+2. If the child session was saved before the crash, resume loads that
+   transcript and sends a continuation message. If the crash happened before
+   the first save (or the session file is gone), recovery falls back to
+   re-planning from the stored prompt. Neither path replays a partially
+   streamed model round; effectful tools still rely on `ToolGuard` +
+   `ManagedRuntime` idempotency.
+3. The engine's 29-kind event vocabulary is separate from the loop's
+   `StreamEvent`; consumers of `create_agent` still see the smaller stream.
 
 ## how an application wires it today
 

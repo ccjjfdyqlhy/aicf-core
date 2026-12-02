@@ -10,6 +10,17 @@
 
 ## [Unreleased]
 
+### Added
+
+- Restored the stateful multi-agent layer (`ConversationEngine`, `AgentManager`, `Team`, `SwarmRuntime`, `EventSink`, `AgentMode`) and re-exported it from `aicf.harness` / `aicf`.
+- `create_engine(...)` and `create_team(...)` SDK factories: the same client/tool assembly as `create_agent`, but stateful and collaboration-aware.
+- Proactive reporting: `AgentSettings.auto_report` / `report_on_success` / `report_on_error` and `AgentManager.request_report()` enqueue one root turn when a direct child finishes.
+- `Team.spawn()`, `request_report()`, `list_agents()`, `drain_activity()`, `wait_agent()`, `send_message()`, `interrupt_agent()` and `export_state()`.
+- Optional `AgentManager(state_path=...)` JSON history and `DurableAgentStore` (SQLite records + mailbox). Completed/errored records survive restart; a still-running record is restored as `interrupted`, never replayed implicitly.
+- Explicit recovery: `AgentManager.resume_agent` / `resume_pending`, `Team.resume_agent` / `resume_pending`, and `resume_policy="auto"`.
+- `TaskScheduler` integration: `AgentManager(scheduler=...)` + `schedule_pending()` keeps recovery rows in `infra/tasks`; a crashed `running` row is reset to `pending` by `TaskScheduler` and resumed on the manager loop.
+- `examples/async_agents.py`: offline demo of a responsive root model, background child, and automatic report.
+
 ## [1.0.2] - 2026-11-28
 
 ### Added

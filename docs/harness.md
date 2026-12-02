@@ -327,7 +327,12 @@ caller depends on the current order before changing it.
 | `codegraph/` | 导入图、符号定位、全文搜索、文件监听。支撑 `code.locate_symbol` / `code.diagnose` |
 | `conversation.py` | `Conversation` 消息列表 + `ConversationManager` 多会话管理 |
 | `groupchat.py` | 多角色群聊编排 |
-| `agent/subagent.py` | 主管-工人委派：拆任务、并发执行、汇总 |
+| `agent/subagent.py` | 主管-工人批处理：拆任务、并发执行、汇总 |
+| `agent/engine.py` | 常驻会话引擎：turn 队列、事件流、会话持久化 |
+| `agent/collab.py` | 异步子代理、邮箱、等待/中断、主动汇报、恢复 |
+| `agent/durable.py` | SQLite 子代理记录与邮箱（跨重启） |
+| `agent/team.py` | 多智能体门面：`Team.run` / `submit` / `spawn` / `resume_agent` |
+| `agent/events.py` | 引擎事件词表与 `EventSink` |
 | `agent/swarm.py` | 平级黑板共识：多成员读写 `Blackboard` 收敛观点 |
 | `agent/modes.py` | `agent` / `oneshot` / `swarm` 三模式切换 |
 

@@ -120,6 +120,28 @@ aicf/infra      模型路由 · 资源池 · 存储 · 网关 · 认证 · 策�
 - **技能包** —— 仓库外的声明式包，Agent 见到之前先被框架校验
 - **学习闭环** —— 轨迹 → 数据集 → 判官 → 晋级，同样过四道闸门
 
+## 子代理在跑，主模型照样能聊
+
+`create_team` 让根模型保持可交互，同时把任务派给后台子代理。
+`auto_report=True` 会在直接子代理完成时给根模型加一个汇报 turn，
+不必等用户下一条消息：
+
+```python
+from aicf.harness import create_team
+
+team = create_team(model="deepseek-chat", api_key="sk-...", auto_report=True)
+
+async with team:
+    await team.spawn("researcher", "查一下文档")   # 立即返回
+    team.submit("你现在在做什么？")                # 根模型继续对话
+    team.list_agents()                              # 子代理状态
+    team.drain_activity()                           # 子代理增量/工具输出
+```
+
+邮箱仍是传输层；`AgentManager(durable_store=...)` 可选地用 SQLite 保留
+历史与未投递更新。运行中的实时任务会恢复为 `interrupted`，不会被隐式重放；
+`resume_agent` / `resume_pending` 显式恢复，`TaskScheduler` 可驱动崩溃后的恢复。
+
 ## 安装
 
 ```bash

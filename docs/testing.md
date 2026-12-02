@@ -91,7 +91,8 @@ camera tests use a fake `cv2` object and do run.
 | `test_harness_stream.py` | streaming events |
 | `test_harness_v2_innovations.py` | declarative assembly |
 | `test_agent_engine.py` | stateful `ConversationEngine` |
-| `test_agent_collab.py`, `test_collab_types.py` | sub-agent mailboxes and delegation |
+| `test_agent_collab.py`, `test_collab_types.py` | sub-agent mailboxes, delegation, proactive report |
+| `test_agent_durable.py` | durable records, mailbox recovery, session resume, TaskScheduler recovery |
 | `test_harness_personality_migration.py` | personality data migration |
 | `test_harness_learning.py`, `test_harness_selfplay.py`, `test_harness_probes.py` | learning loop |
 | `test_harness_utilities.py` | filediff, images, usage and transcript helpers |

@@ -101,7 +101,12 @@ split.
 | `agent/loop.py` | Agent 循环 | `AgentLoop` `StreamEvent` `AgentRunResult` `RoundResult` |
 | `agent/assembler.py` | 声明式装配 | `AgentSpec` `AgentAssembler` `AssembledAgent` |
 | `agent/adapters.py` | 工具调用解析 | `NativeToolCallAdapter` `TaggedToolCallAdapter` |
-| `agent/subagent.py` | 主管-工人委派 | `SubAgentRunner` `SubTask` |
+| `agent/subagent.py` | 主管-工人批处理 | `SubAgentRunner` `SubTask` |
+| `agent/engine.py` | 常驻会话引擎（turn 队列 / 事件 / 会话） | `ConversationEngine` `EngineSnapshot` |
+| `agent/collab.py` | 异步子代理、邮箱、主动汇报、恢复 | `AgentManager` `AgentRecord` `AgentTypeSpec` |
+| `agent/durable.py` | SQLite 子代理记录 + 邮箱（跨重启） | `DurableAgentStore` |
+| `agent/team.py` | 多智能体一行门面 | `Team` |
+| `agent/events.py` | 引擎事件词表与 sink | `EventSink` `EVENT_KINDS` |
 | `agent/swarm.py` | 平级黑板共识 | `SwarmRuntime` `Blackboard` |
 | `agent/context.py` | 三区上下文 + 推测预取 | `ThreeZoneContext` `SpeculativePrefetch` |
 | `agent/modes.py` | 模式切换 | `AgentMode` `ModeState` |

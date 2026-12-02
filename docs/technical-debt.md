@@ -154,18 +154,23 @@ def run(self, message):
 
 ## P1-2. 「已写未接」的能力（零调用点）
 
-以下模块功能完整、有测试，但**在生产代码里没有任何调用点**：
+以下模块功能完整、有测试，但**在框架的生产链路里没有调用点**：
 
-| 能力 | 位置 | 说明 |
+> 2026-11-30 回滚：W8 的删除被撤销。下面标为「保留」的项重新入库，并作为
+> 公开 API 暴露（`aicf.harness` / SDK factory）；「零调用点」现在只表示
+> 框架内还没有默认消费者，不再作为删除理由。
+
+| 能力 | 位置 | 说明（2026-11-30 回滚后） |
 |---|---|---|
-| `SpeculativePrefetch` / `PrefetchPlaceholders` | `aicf/harness/agent/context.py` | 符号预取与 FETCH 协议，全仓仅定义处 |
+| `SpeculativePrefetch` / `PrefetchPlaceholders` | `aicf/harness/agent/context.py` | 保留；四仓仍无默认消费者 |
 | `FileWatcher` | `aicf/harness/codegraph/watcher.py` | 文件变更监听 |
 | `ImportResolver` | `aicf/harness/codegraph/imports.py` | import 路径映射 |
 | `OutputFilter` | `aicf/harness/pipeline/filters.py` | ANSI/时间戳/UUID 过滤，未接入回喂链路 |
-| `SwarmRuntime` | `aicf/harness/agent/swarm.py` | 群组共识，应用层零引用 |
-| `create_agent` / `Agent` | `aicf/harness/sdk.py` | 仅测试使用，应用层不调用 |
-| `SemanticCache` | `aicf/infra/cache.py` | 仅被 `aicf/harness/__init__` 重导出，无其他消费者 |
-| `EventLogger` | `aicf/infra/observability/core.py` | 全仓无调用者，且是逆向依赖 |
+| `SwarmRuntime` | `aicf/harness/agent/swarm.py` | 保留并重新导出；框架内仍无默认生产调用点 |
+| `ConversationEngine` / `AgentManager` / `Team` | `aicf/harness/agent/` | 保留；SDK 新增 `create_engine` / `create_team` 暴露面 |
+| `create_agent` / `Agent` | `aicf/harness/sdk.py` | aicf-dsn 经新路径消费（main / web_admin / db.chat），不再是零消费 |
+| `SemanticCache` | `aicf/infra/cache.py` | harness 顶层重导出恢复；aicf-study 直接 import `aicf.infra.cache` |
+| `EventLogger` | `aicf/infra/observability/core.py` | 保留（含 EventPublisher 与逆向依赖 Protocol）；框架内仍无默认消费者 |
 
 **建议**：这不是必须修的 bug，但它们让「框架能力」的描述容易夸大。
 文档中应如实标注状态，或在 README 里区分「已接入」与「可选用」。
@@ -177,8 +182,8 @@ def run(self, message):
 | 字段 | 位置 | 实际情况 |
 |---|---|---|
 | `ContextBudget.tail_rounds` / `max_open_topics` | `aicf/harness/context_assembly.py` | `plan()` **从不读取**，仅构造时赋值 |
-| `ContextGatherer.MAX_FILE_SIZE` | `aicf/harness/context_gatherer.py` | 常量定义但未使用 |
-| `@grep` 的 glob 参数 | 同上 | 能解析但不生效 |
+| ~~`ContextGatherer.MAX_FILE_SIZE`~~ | ~~`aicf/harness/context_gatherer.py`~~ | ✅ ContextGatherer **已随 W8 删除**（四仓零消费） |
+| ~~`@grep` 的 glob 参数~~ | 同上 | ✅ 随 ContextGatherer 删除 |
 | `AsyncTaskStore._ttl` | `aicf/infra/tasks/async_store.py` | 声明后从未使用 |
 | `ToolResult.data` | `aicf/harness/tools/base.py` | `AgentLoop` 打包结果时**丢弃** `data` 字段 |
 | `AgentSpec.tools` 的 list 形式 | `aicf/harness/agent/assembler.py:118` | 只识别字面量 `standard`，其余元素静默忽略 |
@@ -304,7 +309,7 @@ behaved this way).
 | P1-6 | `aicf.infra.models` shim | `aicf/infra/models/__init__.py` | ✅ 已重写 |
 | P2 | 管线计时断裂 | `aicf/harness/pipeline/pipeline.py` | ✅ 已修 |
 | P2 | dsn_ui 不读 .env | `aicf-ui 仓的 aicf_ui/dotenv_boot.py` | ✅ 已修 |
-| P2 | APIKeyManager 存明文 | `aicf/infra/auth/api_key.py` | ✅ 已修 |
+| P2 | APIKeyManager 存明文 | `aicf/infra/auth/api_key.py` | ✅ 已修；**整个 `infra/auth/` 已随 W8 删除**（四仓零消费，应用需要时按需重生） |
 | **P0-6** | **`killpg(0)` 误杀宿主进程** | `aicf/infra/orchestrator/local_engine.py` | ✅ 已修 |
 
 ### ⚠️ 仍需人工处理

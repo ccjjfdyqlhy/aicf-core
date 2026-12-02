@@ -130,6 +130,31 @@ Also in the box, one line each:
 - **Skills** — out-of-tree packages, validated by the framework before an agent ever sees them
 - **Learning loop** — trajectory → dataset → judge → promotion, gated by the same four gates
 
+## Keep talking while sub-agents work
+
+`create_team` keeps the root model interactive and lets it delegate to
+background sub-agents. `auto_report=True` adds one root turn when a direct
+child finishes, so the main model can speak first instead of waiting for the
+next user message:
+
+```python
+from aicf.harness import create_team
+
+team = create_team(model="deepseek-chat", api_key="sk-...", auto_report=True)
+
+async with team:
+    await team.spawn("researcher", "dig into the docs")  # returns immediately
+    team.submit("what are you working on?")              # root stays responsive
+    team.list_agents()                                    # child status
+    team.drain_activity()                                # child deltas/tools
+```
+
+The mailbox remains the transport; `AgentManager(durable_store=...)`
+optionally keeps a SQLite history and undelivered updates. A live child task
+is restored as `interrupted`, never replayed implicitly; `resume_agent` /
+`resume_pending` opt in explicitly, and `TaskScheduler` can drive recovery
+after a crash.
+
 ## Install
 
 ```bash
