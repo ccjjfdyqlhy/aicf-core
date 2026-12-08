@@ -10,6 +10,17 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Strata runtime and the `Qwen3.8-Flash-Next` (IQ1_M) weights were moved off this machine to the `/mnt/nas` cold-storage disk (`/mnt/nas/Strata`, `/mnt/nas/Strata-data`); `~/Strata` is gone and `~/Strata-data` is now a symlink to the NAS copy. The model is no longer registered in aicf_ui.
+- `aicf_ui.engine`: the Strata auto-discovery block is commented out so a stray `~/Strata` (or `DSN_STRATA_DIR`) can no longer re-register the model at startup. Uncomment it to restore the integration.
+- New local model profile `Qwen4-35B-A3B` (llama.cpp / `UD-Q4_K_M`, priority 95, 16k ctx). Weights pulled from ModelScope (`unsloth/Qwen4-35B-A3B-GGUF`) into `~/weights/qwen4-35b-a3b/UD-Q4_K_M/`, SHA-256 verified against the repo manifest. It needs a **newer llama.cpp build** than the one on this box: the local `llama.cpp-upstream` build (b12776) does not know the GGUF's `tokenizer.ggml.pre = "qwen4"` and fails with "unknown pre-tokenizer type: 'qwen4'". Upstream `master` (commit a105b1924, v1.1.1-dev) was built separately into `~/llama.cpp-qwen4` for this model; the existing build stays untouched for the System-1 decision model, which needs `>= 11773` for `/v1/systemone`.
+
+### Fixed
+
+- Local engines now write their stdout/stderr to `~/.aicf/engine_logs/<model>.log` instead of `/dev/null`. Engine failures (CUDA OOM, bad arguments, crashes) were previously invisible — the only symptom was "connection reset" plus "local process exited", with no way to tell what the engine actually said.
+- `ModelOrchestrator.load_model` now recovers from VRAM exhaustion by making room: when a local engine fails to start and its log shows a CUDA allocation failure, lower-priority loaded models are unloaded (lowest priority first) and the start is retried. Manual loads bypassed the scheduler's slot logic entirely, so a high-priority model previously died with "cudaMalloc failed: out of memory" instead of taking the memory from the lower-priority model that was holding it. Only models with a **strictly lower** priority are evicted; `resident` models are still never unloaded.
+
 ## [1.0.3] - 2026-12-02
 
 ### Added

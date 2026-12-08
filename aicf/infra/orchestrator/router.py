@@ -20,6 +20,7 @@ import json
 import logging
 import threading
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, AsyncGenerator, Callable, Dict, List, Optional
 
 from .base import ChatClientAdapter, ChatMessage, ChatResponse, IChatClient, IEmbeddingClient, ToolCall
@@ -36,6 +37,27 @@ from .openai import OpenAICompatClient
 from .scheduler import ModelProfile, ModelScheduler
 
 logger = logging.getLogger("ModelOrchestrator")
+
+
+def engine_log_path(name: str) -> Path:
+    """本地推理引擎（llama-server / strata-server）的日志落盘路径。
+
+    背景：launcher 默认把子进程的 stdout/stderr 丢给 /dev/null，引擎崩溃
+    （CUDA OOM、段错误、参数不被支持）时**一个字都看不到** —— 症状只是
+    "连接被重置" + "本地进程已退出"，排查时完全无从下手。这里给每个模型
+    一个独立日志文件，引擎的报错直接可读。
+
+    目录：``AICF_ENGINE_LOG_DIR`` 环境变量优先，默认 ``~/.aicf/engine_logs``。
+    文件名按模型名做安全化处理（模型名里可能有 ``/``、``:``）。
+    """
+    import os
+    import re
+    from pathlib import Path
+
+    base = os.getenv("AICF_ENGINE_LOG_DIR") or str(Path.home() / ".aicf" / "engine_logs")
+    safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", name).strip("_") or "model"
+    return Path(base).expanduser() / f"{safe}.log"
+
 
 
 class ModelSourceType(str, enum.Enum):
@@ -432,7 +454,7 @@ class ModelOrchestrator:
         request_timeout: int = 300,
     ) -> None:
         """注册本地 llama.cpp 推理引擎模型（受调度器显存插槽排队管理）。"""
-        launcher = LlamaServerLauncher(config)
+        launcher = LlamaServerLauncher(config, log_file=engine_log_path(name))
         # 状态回调接到钩子上：经调度器租约路径加载时（不等走到客户端的
         # _ensure_launcher_running）也能向前端上报 loading→loaded。
         load_fn, unload_fn = launcher.create_scheduler_hooks(
@@ -515,7 +537,7 @@ class ModelOrchestrator:
         OpenAI 兼容 HTTP 服务，由 LlamaServerLauncher/StrataServerLauncher 托管
         子进程、就绪探针与停机。差异仅在命令行合成（run config JSON）。
         """
-        launcher = StrataServerLauncher(config)
+        launcher = StrataServerLauncher(config, log_file=engine_log_path(name))
         load_fn, unload_fn = launcher.create_scheduler_hooks(
             load_timeout=load_timeout, on_status=self._make_engine_status_cb(name))
 
@@ -863,6 +885,66 @@ class ModelOrchestrator:
                 "models": models_info,
             }
 
+    def _evictable_models_for(self, model_name: str) -> list[str]:
+        """列出「可以为 model_name 腾显存」的已加载本地模型，按优先级从低到高。
+
+        候选条件（全部满足）：
+          * 本地引擎模型（llama.cpp / Strata）且进程确实活着；
+          * **优先级严格低于**请求方 —— 高优先级的不被低优先级挤掉；
+          * 非 resident —— resident 按设计永不卸载；
+          * 不是请求方自己。
+
+        为什么需要它：手动加载（/models/load）走的是 launcher.start()，
+        **绕过了调度器的槽位逻辑**。而调度器的驱逐是**按槽位数**触发的
+        （max_concurrent_slots=2 时只占 1 个槽就不会驱逐任何模型），
+        优先级只在「槽位吃紧时」决定牺牲谁。于是高优先级的大模型在别的
+        模型占着显存时直接撞 CUDA OOM 起不来（实测：Qwen4 报
+        "allocating 9649.06 MiB on device 0: cudaMalloc failed"）。
+        这里补上「显存不足 → 按优先级腾位 → 重试」这条通路。
+        """
+        with self._registry_lock:
+            mine = self._specs.get(model_name)
+            my_priority = mine.profile.priority if mine is not None else 50
+            candidates: List[tuple[int, str]] = []
+            for name, spec in self._specs.items():
+                if name == model_name:
+                    continue
+                if spec.source_type not in LOCAL_ENGINE_SOURCES:
+                    continue
+                if spec.launcher is None or not spec.launcher.is_running():
+                    continue
+                if spec.profile.resident:
+                    continue
+                if spec.profile.priority >= my_priority:
+                    continue
+                candidates.append((spec.profile.priority, name))
+        candidates.sort()
+        return [name for _, name in candidates]
+
+    @staticmethod
+    def _looks_like_vram_failure(launcher: Any) -> bool:
+        """判断引擎启动失败是不是显存问题（读引擎日志尾部找 OOM 特征）。
+
+        引擎日志默认写到 <data>/engine_logs/<model>.log（见 engine_log_path）。
+        读不到日志时保守返回 True：宁可多腾一次位，也不要让高优先级模型
+        因为别人的残留显存而起不来。
+        """
+        log_file = getattr(launcher, "log_file", None)
+        if not log_file:
+            return True
+        try:
+            tail = Path(log_file).read_text(encoding="utf-8", errors="replace")[-4000:]
+        except OSError:
+            return True
+        markers = (
+            "out of memory",
+            "cudaMalloc failed",
+            "unable to allocate",
+            "failed to allocate",
+            "ggml_backend_cuda_buffer_type_alloc_buffer",
+        )
+        return any(m in tail for m in markers)
+
     def load_model(self, model_name: str) -> bool:
         """手动请求加载指定模型进入显存。"""
         with self._registry_lock:
@@ -880,7 +962,9 @@ class ModelOrchestrator:
 
         try:
             if spec.source_type in LOCAL_ENGINE_SOURCES and spec.launcher:
-                ok = spec.launcher.start(wait_ready=True, timeout=spec.profile.load_timeout or 180, progress_callback=_on_launcher_progress)
+                ok = self._launch_local_with_eviction(
+                    model_name, spec, _on_launcher_progress,
+                )
                 if ok:
                     self._scheduler.mark_preloaded(model_name)
                     self._notify_status(model_name, "loaded")
@@ -913,6 +997,55 @@ class ModelOrchestrator:
         finally:
             with self._registry_lock:
                 self._loading_models.discard(model_name)
+
+    def _launch_local_with_eviction(
+        self,
+        model_name: str,
+        spec: Any,
+        progress_callback: Any = None,
+    ) -> bool:
+        """启动本地引擎；显存不够时按优先级腾位后重试。
+
+        流程：start() → 若失败且日志显示是显存问题 → 卸载优先级更低的已加载
+        模型（低者让位给高者）→ 再试一次。腾位对象用完后仍失败就把原始异常
+        抛出去，不吞错误。
+        """
+        last_error: Exception | None = None
+        tried = 0
+        while True:
+            try:
+                ok = spec.launcher.start(
+                    wait_ready=True,
+                    timeout=spec.profile.load_timeout or 180,
+                    progress_callback=progress_callback,
+                )
+            except LaunchCancelled:
+                raise
+            except Exception as e:  # noqa: BLE001 - 失败原因交给调用方判断
+                last_error = e
+                ok = False
+            if ok:
+                return True
+
+            if not self._looks_like_vram_failure(spec.launcher):
+                break
+            victims = self._evictable_models_for(model_name)
+            if not victims or tried >= len(victims):
+                break
+            victim = victims[0]
+            logger.info(
+                "模型 %s 加载失败（疑似显存不足），先卸载优先级更低的 %s 腾位后重试",
+                model_name, victim,
+            )
+            try:
+                self.unload_model(victim)
+            except Exception:  # noqa: BLE001 - 腾位失败不应掩盖原始错误
+                logger.exception("腾位卸载 %s 失败", victim)
+            tried += 1
+
+        if last_error is not None:
+            raise last_error
+        return False
 
     def unload_model(self, model_name: str) -> bool:
         """手动请求从显存释放指定模型。"""

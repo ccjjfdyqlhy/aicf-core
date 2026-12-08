@@ -6,7 +6,7 @@
 <title>aicf-core — 把 Agent 稳定到打不死的地基</title>
 <meta name="description" content="aicf-core 是特化做一件事的 Agent 基础设施：长期在线、随时响应的陪伴式系统。它假设进程一定会死，而任务照样跑完——策略闸门与人工审批、删不掉的审计、分层记忆、本地语音与视觉、四闸门评测，都住在同一块地基里。">
 <meta name="color-scheme" content="dark">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b0e14'/%3E%3Cpath d='M9 23 L16 9 L23 23' stroke='%235eead4' stroke-width='2.4' fill='none'/%3E%3Cpath d='M12.6 18 H19.4' stroke='%235eead4' stroke-width='2.4'/%3E%3C/svg%3E">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230c0d0e'/%3E%3Cpath d='M9 23 L16 9 L23 23' stroke='%23e8e5df' stroke-width='2.4' fill='none'/%3E%3Cpath d='M12.6 18 H19.4' stroke='%23e8e5df' stroke-width='2.4'/%3E%3C/svg%3E">
 <link rel="stylesheet" href="assets/style.css">
 </head>
 <body>
@@ -16,7 +16,7 @@
 <header class="topbar">
   <div class="wrap topbar-inner">
     <a class="brand" href="#top">
-      <span class="brand-mark">aicf</span><span class="brand-sub">core</span>
+      <span class="brand-mark"><svg viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="square" stroke-linejoin="miter"><path d="M9 23 L16 9 L23 23"/><path d="M12.6 18 H19.4"/></svg></span><span class="brand-mark">aicf</span><span class="brand-sub">core</span>
     </a>
     <nav class="nav" aria-label="主导航">
       <a href="#floor">地基</a>
@@ -35,47 +35,59 @@
   </div>
 </header>
 
-<div class="cyber-cube-bg" aria-hidden="true"><canvas id="aicf-cyber-cube"></canvas></div>
+<div class="grid-bg" aria-hidden="true"></div>
+<div class="scene-bg" aria-hidden="true"><canvas id="aicf-core-cube"></canvas></div>
 
 <main id="main">
 
 <!-- ───────────────────────────── HERO ───────────────────────────── -->
 <section class="hero" id="top">
-  <div class="wrap">
-    <div class="hero-head-copy">
-        <p class="kicker">aicf-core · Apache-2.0 · Python 3.10+ · local-first</p>
+  <div class="wrap frame frame-hero">
+    <div class="hero-in">
+      <div class="hero-copy">
+        <p class="label">aicf-core · Apache-2.0 · Python 3.10+ · local-first</p>
         <h1>把 Agent，<br>稳定到打不死。</h1>
+        <p class="lede">
+          aicf 是特化做一件事的 Agent 基础设施：<strong>长期在线、随时响应的陪伴式系统</strong>。
+          它假设进程一定会死——崩溃、断电、发版重启——而任务照样跑完。
+        </p>
+        <p class="lede lede-sub">
+          这类系统不能跟着机器重启掉线，也不能在对话中途丢一句——所以脚下的地基必须打不死、一直醒着。是地基，不是应用。
+        </p>
+        <div class="install">
+          <span class="install-prompt">$</span>
+          <code class="install-cmd">pip install aicf-core</code>
+          <button class="copy" type="button" data-copy="pip install aicf-core" title="复制">copy</button>
+        </div>
+        <p class="hero-note">
+          本仓只含两层库：<code>aicf/harness</code>（Agent 核心）与 <code>aicf/infra</code>（模型、资源、存储、策略）。
+          Web 控制台在独立仓库 <a href="https://github.com/ccjjfdyqlhy/aicf-ui" target="_blank" rel="noopener">aicf-ui</a>。
+        </p>
+      </div>
+      <div class="hero-art" aria-hidden="true">
+        <div class="art-legend">
+          <span class="k-blue"><i></i>runtime</span>
+          <span class="k-green"><i></i>policy</span>
+          <span class="k-amber"><i></i>eval</span>
+          <span><i></i>module</span>
+        </div>
+      </div>
     </div>
-    <p class="lede">
-      aicf 是特化做一件事的 Agent 基础设施：<strong>长期在线、随时响应的陪伴式系统</strong>。
-      它假设进程一定会死——崩溃、断电、发版重启——而任务照样跑完。
-    </p>
-    <p class="lede lede-sub">
-      这类系统不能跟着机器重启掉线，也不能在对话中途丢一句——所以脚下的地基必须打不死、一直醒着。是地基，不是应用。
-    </p>
-
-    <div class="install">
-      <span class="install-prompt">$</span>
-      <code class="install-cmd">pip install aicf-core</code>
-      <button class="copy" type="button" data-copy="pip install aicf-core" title="复制">copy</button>
-    </div>
-
-    <p class="hero-note">
-      本仓只含两层库：<code>aicf/harness</code>（Agent 核心）与 <code>aicf/infra</code>（模型、资源、存储、策略）。
-      Web 控制台在独立仓库 <a href="https://github.com/ccjjfdyqlhy/aicf-ui" target="_blank" rel="noopener">aicf-ui</a>。
-    </p>
-
     <ul class="promise-strip">
-      <li><span class="tag">Safe</span>策略闸门 · 人审批 · 路径口径 · 未决即拒绝</li>
-      <li><span class="tag">打不死</span>kill -9 可恢复 · 副作用不重放 · 故障注入 46/46 恢复</li>
-      <li><span class="tag">Measurable</span>trace → dataset 打分 → 四闸门报告</li>
+      <li><span class="tag tag-safe">Safe</span>策略闸门 · 人审批 · 路径口径 · 未决即拒绝</li>
+      <li><span class="tag tag-run">打不死</span>kill -9 可恢复 · 副作用不重放 · 故障注入 46/46 恢复</li>
+      <li><span class="tag tag-meas">Measurable</span>trace → dataset 打分 → 四闸门报告</li>
     </ul>
   </div>
 </section>
 
 <!-- ─────────────────────────── 地基里有什么 ─────────────────────────── -->
 <section class="section section-alt" id="floor">
-  <div class="wrap">
+  <div class="wrap frame">
+    <span class="frame-path"><b>AICF</b> / 01</span>
+    <span class="frame-tc">01 / 08</span>
+    <p class="label">地基层</p>
+
     <h2>地基里有什么</h2>
     <p class="section-lede">
       地基就是你的 Agent 系统往下踩的那一层。下面这些东西都住在它里面——正因为都在，它才撑得起一个长期在线、随叫随到的陪伴式系统。每一项都标了模块路径，可以自己去翻。
@@ -163,7 +175,11 @@
 
 <!-- ─────────────────────────── 承诺 / 表格 ─────────────────────────── -->
 <section class="section" id="promise">
-  <div class="wrap">
+  <div class="wrap frame">
+    <span class="frame-path"><b>AICF</b> / 02</span>
+    <span class="frame-tc">02 / 08</span>
+    <p class="label">可验证</p>
+
     <h2>三条承诺，怎么自己验</h2>
     <p class="section-lede">
       不需要相信文档。三条承诺都有对应的命令或测试，跑一遍就知道真假。
@@ -236,7 +252,11 @@ aicf gate --run run.json --out gate.json</code></pre>
 
 <!-- ──────────────────────────── 90 秒上手 ──────────────────────────── -->
 <section class="section section-alt" id="quickstart">
-  <div class="wrap">
+  <div class="wrap frame">
+    <span class="frame-path"><b>AICF</b> / 03</span>
+    <span class="frame-tc">03 / 08</span>
+    <p class="label">上手</p>
+
     <h2>90 秒上手</h2>
     <p class="section-lede">
       下面每一步都不需要 API key（离线可跑），并且给出了你实际会看到的输出。
@@ -314,7 +334,11 @@ aicf gate --run run.json --out gate.json</code></pre>
 
 <!-- ───────────────────────────── Python ───────────────────────────── -->
 <section class="section" id="python">
-  <div class="wrap">
+  <div class="wrap frame">
+    <span class="frame-path"><b>AICF</b> / 04</span>
+    <span class="frame-tc">04 / 08</span>
+    <p class="label">接口</p>
+
     <h2>Python 快速上手</h2>
     <p class="section-lede">
       三个符号：<code>tool</code>、<code>create_agent</code>、<code>Agent</code>。任何 OpenAI 兼容端点都能接；本地模型就把 <code>base_url</code> 指向 <code>llama-server</code> / LM Studio。
@@ -360,7 +384,11 @@ aicf eval --dataset basic \
 
 <!-- ──────────────────────────── 架构两层 ──────────────────────────── -->
 <section class="section section-alt" id="architecture">
-  <div class="wrap">
+  <div class="wrap frame">
+    <span class="frame-path"><b>AICF</b> / 05</span>
+    <span class="frame-tc">05 / 08</span>
+    <p class="label">结构</p>
+
     <h2>架构：从下到上，依赖只向下</h2>
     <p class="section-lede">
       本仓库是下面那两层——<code>aicf/harness</code> 与 <code>aicf/infra</code>。放代码前先回答一个问题：它关心业务语义，还是只管资源？技能包与你的应用<strong>长在它上面</strong>，但依赖依然单向向下：上层知道下层，下层不知道上层。
@@ -502,7 +530,11 @@ aicf eval --dataset basic \
 
 <!-- ──────────────────────────── 文档索引 ──────────────────────────── -->
 <section class="section" id="docs">
-  <div class="wrap">
+  <div class="wrap frame">
+    <span class="frame-path"><b>AICF</b> / 06</span>
+    <span class="frame-tc">06 / 08</span>
+    <p class="label">参考</p>
+
     <h2>文档索引</h2>
     <p class="section-lede">
       下面是仓库 <code>docs/</code> 下的维护者文档。链接使用相对路径（<code>../architecture.md</code>），指向仓库内的 Markdown 源文件；站点部署到 GitHub Pages 后会自动改写到 GitHub 对应文件。
@@ -616,7 +648,11 @@ aicf eval --dataset basic \
 
 <!-- ──────────────────────────── 迁移说明 ──────────────────────────── -->
 <section class="section section-alt" id="migration">
-  <div class="wrap">
+  <div class="wrap frame">
+    <span class="frame-path"><b>AICF</b> / 07</span>
+    <span class="frame-tc">07 / 08</span>
+    <p class="label">升级</p>
+
     <h2>迁移到 1.0.0</h2>
     <p class="section-lede">
       1.0.0 起顶层不再占用 <code>harness</code> 与 <code>infra</code> 这两个名字，全部收进 <code>aicf</code> 命名空间。分发名与命令行入口都不变。
@@ -683,8 +719,11 @@ aicf eval --dataset basic \
 </section>
 
 <!-- ──────────────────────────── 收尾 CTA ──────────────────────────── -->
-<section class="section cta">
-  <div class="wrap">
+<section class="section cta" id="cta">
+  <div class="wrap frame">
+    <span class="frame-path"><b>AICF</b> / 08</span>
+    <span class="frame-tc">08 / 08</span>
+    <p class="label">开始</p>
     <h2>先跑那五条命令</h2>
     <p class="section-lede">
       装上，看工具目录，试着被拒一次，跑一轮，打分，出报告。
@@ -754,9 +793,14 @@ aicf eval --dataset basic \
         btn.textContent = 'copied';
         setTimeout(function () { btn.textContent = old; }, 1200);
       };
-      if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(text).then(done, function () {});
-      } else {
+      var fail = function () {
+        var old = btn.textContent;
+        btn.textContent = 'failed';
+        setTimeout(function () { btn.textContent = old; }, 1200);
+      };
+      // 剪贴板 API 在某些环境里既不 resolve 也不 reject（权限弹窗挂起），
+      // 那种情况下按钮点了没反应，用户还以为是自己没点到。超时后一律退回 execCommand。
+      var fallback = function () {
         var ta = document.createElement('textarea');
         ta.value = text;
         ta.setAttribute('readonly', '');
@@ -764,68 +808,90 @@ aicf eval --dataset basic \
         ta.style.left = '-9999px';
         document.body.appendChild(ta);
         ta.select();
-        try { document.execCommand('copy'); done(); } catch (e) {}
+        var ok = false;
+        try { ok = document.execCommand('copy'); } catch (e) {}
         document.body.removeChild(ta);
+        if (ok) { done(); } else { fail(); }
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        var settled = false;
+        var timer = setTimeout(function () {
+          if (settled) return;
+          settled = true;
+          fallback();
+        }, 600);
+        navigator.clipboard.writeText(text).then(function () {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          done();
+        }, function () {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          fallback();
+        });
+      } else {
+        fallback();
       }
     });
   });
 })();
 
-  // 3D 线框与无穿模交错多长方体：页面打开时从上到下一层层飞入组装，
-  // 初始位于首页标语左侧（无框无背景），随页面向下滚动自动旋转半圈并沉入背景。
+  // 场景层：一张全屏固定的画布，画的是暖灰线稿模块堆。
+  // 前景：正文与四角框（毛玻璃）。背景：动态网格 + 模块堆。
+  // 模块堆随滚动与光标移动；滚过一段之后自转半圈、变大、淡成背景。
   (function () {
-    var canvas = document.getElementById('aicf-cyber-cube');
+    var canvas = document.getElementById('aicf-core-cube');
+    var gridEl = document.querySelector('.grid-bg');
     if (!canvas || !canvas.getContext) return;
     var ctx = canvas.getContext('2d');
     var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    // 5 x 9 x 5 网格内严格互斥的 22 个长方体 (x0, x1, y0, y1, z0, z1, color, layer)
-    // y=0 为顶部，y=9 为底部，相邻块之间通过统一内缩留出清晰缝隙，零穿模。
+    // 5 x 9 x 5 网格内严格互斥的 22 个长方体 (x0, x1, y0, y1, z0, z1)
+    // y=0 为顶部，相邻块之间统一内缩留出清晰缝隙，零穿模。
     var SPECS = [
-      // Layer 0 (顶部)
-      [0, 2, 0, 1, 0, 3, '#5eead4', 0],
-      [2, 5, 0, 1, 0, 2, '#38bdf8', 0],
-      [3, 5, 0, 2, 2, 5, '#5eead4', 0],
-      [0, 3, 1, 2, 3, 5, '#a78bfa', 0],
-      // Layer 1 (中上)
-      [0, 1, 1, 4, 0, 2, '#f0b429', 1],
-      [1, 3, 1, 3, 0, 2, '#5eead4', 1],
-      [2, 3, 2, 4, 2, 4, '#38bdf8', 1],
-      [3, 5, 2, 4, 0, 2, '#a78bfa', 1],
-      [1, 3, 2, 4, 4, 5, '#f0b429', 1],
-      // Layer 2 (核心交错)
-      [3, 5, 3, 6, 2, 4, '#5eead4', 2],
-      [0, 2, 3, 5, 2, 4, '#38bdf8', 2],
-      [1, 3, 3, 5, 0, 2, '#a78bfa', 2],
-      [3, 4, 4, 6, 4, 5, '#f0b429', 2],
-      [0, 1, 4, 7, 0, 2, '#5eead4', 2],
-      // Layer 3 (中下)
-      [1, 3, 5, 7, 1, 3, '#f0b429', 3],
-      [1, 3, 5, 6, 3, 5, '#5eead4', 3],
-      [3, 5, 6, 8, 0, 3, '#38bdf8', 3],
-      [0, 2, 6, 8, 3, 5, '#a78bfa', 3],
-      // Layer 4 (基座)
-      [0, 3, 7, 9, 0, 3, '#5eead4', 4],
-      [3, 5, 7, 9, 3, 5, '#f0b429', 4],
-      [2, 3, 6, 9, 3, 5, '#38bdf8', 4],
-      [3, 5, 8, 9, 0, 3, '#2c8a80', 4]
+      [0, 2, 0, 1, 0, 3], [2, 5, 0, 1, 0, 2], [3, 5, 0, 2, 2, 5], [0, 3, 1, 2, 3, 5],
+      [0, 1, 1, 4, 0, 2], [1, 3, 1, 3, 0, 2], [2, 3, 2, 4, 2, 4], [3, 5, 2, 4, 0, 2],
+      [1, 3, 2, 4, 4, 5],
+      [3, 5, 3, 6, 2, 4], [0, 2, 3, 5, 2, 4], [1, 3, 3, 5, 0, 2], [3, 4, 4, 6, 4, 5],
+      [0, 1, 4, 7, 0, 2],
+      [1, 3, 5, 7, 1, 3], [1, 3, 5, 6, 3, 5], [3, 5, 6, 8, 0, 3], [0, 2, 6, 8, 3, 5],
+      [0, 3, 7, 9, 0, 3], [3, 5, 7, 9, 3, 5], [2, 3, 6, 9, 3, 5], [3, 5, 8, 9, 0, 3]
+    ];
+    // 每块属于哪一层（决定自上而下的落位顺序）
+    var LAYERS = [0, 0, 0, 0, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4];
+    // n 暖灰线稿 / b 蓝（runtime 核）/ g 绿（策略闸门）/ a 琥珀（评测闸门）
+    var TONES = [
+      'n', 'n', 'n', 'n',
+      'g', 'n', 'n', 'n', 'n',
+      'b', 'b', 'b', 'a', 'n',
+      'n', 'n', 'n', 'n',
+      'n', 'n', 'a', 'n'
     ];
 
-    var CELL_W = 0.21;
-    var CELL_H = 0.21;
+    // 线稿是平的：面只做很轻的明暗区分，靠发丝线读结构。
+    var TONE = {
+      n: { fill: 'rgba(232,229,223,0.055)', stroke: 'rgba(142,140,135,0.62)' },
+      b: { fill: 'rgba(78,157,255,0.120)',  stroke: 'rgba(78,157,255,0.85)' },
+      g: { fill: 'rgba(63,185,80,0.110)',  stroke: 'rgba(63,185,80,0.80)' },
+      a: { fill: 'rgba(229,162,60,0.110)', stroke: 'rgba(229,162,60,0.80)' }
+    };
+
+    var CELL = 0.21;
     var GAP = 0.032; // 每块之间固定缝隙
-    var OUTER_W = 5 * CELL_W + 0.06;
-    var OUTER_H = 9 * CELL_H + 0.06;
-    var OUTER_D = 5 * CELL_W + 0.06;
+    var OUTER_W = 5 * CELL + 0.06;
+    var OUTER_H = 9 * CELL + 0.06;
+    var OUTER_D = 5 * CELL + 0.06;
 
     var blocks = SPECS.map(function (s, idx) {
-      var x0 = (s[0] - 2.5) * CELL_W + GAP * 0.5;
-      var x1 = (s[1] - 2.5) * CELL_W - GAP * 0.5;
+      var x0 = (s[0] - 2.5) * CELL + GAP * 0.5;
+      var x1 = (s[1] - 2.5) * CELL - GAP * 0.5;
       // y 轴向上为正：grid y0=0 在顶 (+0.945)，y1=9 在底 (-0.945)
-      var yTop = (4.5 - s[2]) * CELL_H - GAP * 0.5;
-      var yBot = (4.5 - s[3]) * CELL_H + GAP * 0.5;
-      var z0 = (s[4] - 2.5) * CELL_W + GAP * 0.5;
-      var z1 = (s[5] - 2.5) * CELL_W - GAP * 0.5;
+      var yTop = (4.5 - s[2]) * CELL - GAP * 0.5;
+      var yBot = (4.5 - s[3]) * CELL + GAP * 0.5;
+      var z0 = (s[4] - 2.5) * CELL + GAP * 0.5;
+      var z1 = (s[5] - 2.5) * CELL - GAP * 0.5;
       return {
         cx: (x0 + x1) * 0.5,
         cy: (yTop + yBot) * 0.5,
@@ -833,23 +899,55 @@ aicf eval --dataset basic \
         sx: x1 - x0,
         sy: yTop - yBot,
         sz: z1 - z0,
-        color: s[6],
-        layer: s[7],
+        tone: TONE[TONES[idx]],
+        layer: LAYERS[idx],
         order: idx
       };
     });
 
     var EDGES = [
-      [0,1],[1,2],[2,3],[3,0],
-      [4,5],[5,6],[6,7],[7,4],
-      [0,4],[1,5],[2,6],[3,7]
+      [0, 1], [1, 2], [2, 3], [3, 0],
+      [4, 5], [5, 6], [6, 7], [7, 4],
+      [0, 4], [1, 5], [2, 6], [3, 7]
     ];
     // 6 个面：后、前、下、上、右、左（顶点顺序确保外法线一致）
     var FACES = [
-      [0,1,2,3], [4,7,6,5],
-      [0,4,5,1], [3,2,6,7],
-      [1,5,6,2], [0,3,7,4]
+      [0, 1, 2, 3], [4, 7, 6, 5],
+      [0, 4, 5, 1], [3, 2, 6, 7],
+      [1, 5, 6, 2], [0, 3, 7, 4]
     ];
+
+    /* ───────────────────────── 背景网格 ─────────────────────────
+       从左上以恒定速度向右下平移；鼠标移动得越快，网格跑得越快。 */
+
+    var GRID_TILE = 48;
+    var GRID_SPEED = 15;      // px/s，恒定基础速度
+    var GRID_BOOST = 130;     // 鼠标全速时额外加多少 px/s
+    var gridX = 0, gridY = 0;
+    var boost = 0, boostTarget = 0;
+    var lastPointer = null;
+
+    /* ───────────────────────── 光标 ───────────────────────── */
+
+    var ptr = { x: 0, y: 0 };        // 平滑后的归一化坐标 (-1..1)
+    var ptrTarget = { x: 0, y: 0 };
+
+    window.addEventListener('pointermove', function (e) {
+      if (lastPointer) {
+        var d = Math.hypot(e.clientX - lastPointer.x, e.clientY - lastPointer.y);
+        boostTarget = Math.min(1, boostTarget + d / 80);
+      }
+      lastPointer = { x: e.clientX, y: e.clientY };
+      ptrTarget.x = (e.clientX / window.innerWidth) * 2 - 1;
+      ptrTarget.y = (e.clientY / window.innerHeight) * 2 - 1;
+    }, { passive: true });
+
+    window.addEventListener('pointerleave', function () {
+      ptrTarget.x = 0;
+      ptrTarget.y = 0;
+    }, { passive: true });
+
+    /* ───────────────────────── 绘图工具 ───────────────────────── */
 
     function resize() {
       var dpr = Math.min(window.devicePixelRatio || 1, 2);
@@ -898,94 +996,95 @@ aicf eval --dataset basic \
       return 1 - Math.pow(1 - t, 3);
     }
 
-    function shadeHex(hex, factor) {
-      var n = parseInt(hex.slice(1), 16);
-      var r = Math.min(255, Math.max(0, Math.round(((n >> 16) & 255) * factor)));
-      var g = Math.min(255, Math.max(0, Math.round(((n >> 8) & 255) * factor)));
-      var b = Math.min(255, Math.max(0, Math.round((n & 255) * factor)));
-      return 'rgb(' + r + ',' + g + ',' + b + ')';
-    }
-
     function lerp(a, b, t) {
       return a + (b - a) * t;
     }
 
-    // 光照方向（右上前）
-    var LIGHT = [0.42, 0.72, 0.55];
-    var lLen = Math.hypot(LIGHT[0], LIGHT[1], LIGHT[2]);
-    LIGHT = [LIGHT[0] / lLen, LIGHT[1] / lLen, LIGHT[2] / lLen];
+    /* ───────────────────────── 主循环 ───────────────────────── */
 
     var start = performance.now();
-    var ASSEMBLE_MS = 2300; // 开屏自上而下组装完成总时长
-    var heroCopyEl = document.querySelector('.hero-head-copy');
-    var heroEl = document.querySelector('.hero');
+    var ASSEMBLE_MS = 2300;      // 开屏自上而下组装完成总时长
+    var SCROLL_FADE = 520;       // 滚过这么多像素，模块堆就转半圈、变大、淡成背景
+    var last = start;
 
-    function getAnchor(w, h, scrollT) {
-      // scrollT = 0: 位于标语左侧留白处，保持标语原定位不变；
-      // scrollT -> 1: 自动旋转半圈 (180deg) 并沉入页面背景。
-      var startX = 96;
-      var startY = 210;
-      var startScale = 96;
-      var startOpacity = 1.0;
-
-      if (heroCopyEl) {
-        var copyRect = heroCopyEl.getBoundingClientRect();
-        if (copyRect.left >= 150) {
-          // 标语左侧有充足边距：3D 模型置于左侧居中（不推挤标语）
-          var gutterW = copyRect.left;
-          startX = Math.max(82, gutterW * 0.52);
-          startY = copyRect.top + copyRect.height * 0.58;
-          startScale = Math.min(118, Math.max(82, gutterW * 0.56));
-        } else {
-          // 窄屏左侧空间不足时，靠右上侧柔化显示，不遮挡文字
-          startX = w * 0.82;
-          startY = copyRect.top + 60;
-          startScale = 76;
-          startOpacity = 0.48;
+    function anchorFor(w, h, p) {
+      // 起点：主视觉栏里那个方框；终点：整屏中心，撑满，淡成背景。
+      var startX = w * 0.5, startY = h * 0.42, startScale = Math.min(w, h) * 0.2;
+      var narrow = w < 860;
+      var art = document.querySelector('.hero-art');
+      if (art) {
+        var r = art.getBoundingClientRect();
+        if (r.width > 0 && r.height > 0) {
+          startX = r.left + r.width / 2;
+          startY = r.top + r.height / 2;
+          startScale = Math.min(r.width * 0.94 / 1.78, r.height * 0.92 / 2.68);
         }
       }
-
-      var endX = w * 0.56;
-      var endY = h * 0.52;
-      var endScale = Math.min(w, h) * 0.34;
-      var s = easeOutCubic(scrollT);
-
+      var s = easeOutCubic(p);
       return {
-        ox: lerp(startX, endX, s),
-        oy: lerp(startY, endY, s),
-        scale: lerp(startScale, endScale, s),
-        yawOffset: s * Math.PI,      // 向下滚动时旋转半圈 (180deg)
-        bgOpacity: lerp(startOpacity, 0.20, s)
+        ox: lerp(startX, w * 0.5, s),
+        oy: lerp(startY, h * 0.5, s),
+        scale: lerp(startScale, Math.min(w, h) * 0.38, s),
+        yawOffset: s * Math.PI,               // 自转半圈
+        // 窄屏上没有那根独立的立柱，模型会压在正文底下，压淡一点
+        alpha: lerp(1, 0.20, s) * (narrow ? 0.45 : 1)
       };
     }
 
+    function updateGrid(dt) {
+      if (!gridEl) return;
+      // 鼠标停下来之后，额外速度按指数衰减回恒定速度
+      boostTarget *= Math.pow(0.02, dt);
+      boost += (boostTarget - boost) * Math.min(1, dt * 6);
+      var speed = GRID_SPEED + boost * GRID_BOOST;
+      var step = speed * dt / Math.SQRT2;      // 45°：向右下
+      gridX = (gridX + step) % GRID_TILE;
+      gridY = (gridY + step) % GRID_TILE;
+      gridEl.style.backgroundPosition = gridX.toFixed(2) + 'px ' + gridY.toFixed(2) + 'px';
+    }
+
     function frame(now) {
+      var dt = Math.min(0.05, (now - last) / 1000);
+      last = now;
+
+      // 光标位置平滑跟随
+      var k = Math.min(1, dt * 5);
+      ptr.x += (ptrTarget.x - ptr.x) * k;
+      ptr.y += (ptrTarget.y - ptr.y) * k;
+
+      if (!reduceMotion) updateGrid(dt);
+
       var dim = resize();
       var w = dim.w, h = dim.h, dpr = dim.dpr;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
 
-      var elapsed = reduceMotion ? ASSEMBLE_MS : (now - start);
+      var elapsed = reduceMotion ? ASSEMBLE_MS : now - start;
       var scrollY = window.scrollY || window.pageYOffset || 0;
-      var scrollT = Math.max(0, Math.min(1, scrollY / 480));
-      var anchor = getAnchor(w, h, scrollT);
+      var p = Math.max(0, Math.min(1, scrollY / SCROLL_FADE));
+      var anchor = anchorFor(w, h, p);
 
-      // 缓慢呼吸漂移 + 滚动触发的半圈旋转
-      var idleYaw = reduceMotion ? 0 : Math.sin(elapsed * 0.00035) * 0.14;
-      var yaw = 0.62 + anchor.yawOffset + idleYaw;
-      var pitch = 0.34 + Math.sin(elapsed * 0.0004) * 0.04;
+      // 缓慢自转 + 光标带来的视差
+      var idleYaw = Math.sin(elapsed * 0.00032) * 0.15;
+      var idlePitch = Math.sin(elapsed * 0.0004) * 0.035;
+      var yaw = 0.62 + anchor.yawOffset + idleYaw + ptr.x * 0.17;
+      var pitch = 0.34 + idlePitch + ptr.y * 0.09;
+
+      var ox = anchor.ox + ptr.x * 22;
+      var oy = anchor.oy + ptr.y * 14;
 
       var outerRaw = cuboidVertices(0, 0, 0, OUTER_W, OUTER_H, OUTER_D);
       var outerPts = outerRaw.map(function (v) {
-        return rotAndProject(v[0], v[1], v[2], yaw, pitch, anchor.scale, anchor.ox, anchor.oy);
+        return rotAndProject(v[0], v[1], v[2], yaw, pitch, anchor.scale, ox, oy);
       });
 
       ctx.save();
+      ctx.globalAlpha = anchor.alpha;
 
-      // 1. 先绘制外层长方体线框背面边
-      ctx.globalAlpha = 0.45 * anchor.bgOpacity;
-      ctx.strokeStyle = '#6f7a8c';
-      ctx.lineWidth = 1.05;
+      // 1. 外层长方体线框的背面边
+      ctx.globalAlpha = anchor.alpha * 0.5;
+      ctx.strokeStyle = '#5c5b58';
+      ctx.lineWidth = 1;
       EDGES.forEach(function (e) {
         var a = outerPts[e[0]], b = outerPts[e[1]];
         if ((a.z + b.z) * 0.5 <= 0) {
@@ -997,7 +1096,7 @@ aicf eval --dataset basic \
       });
 
       // 2. 开屏自上而下逐层飞入组装（先飞入顶层，再逐层向下落定，不循环重置）
-      var assembleP = reduceMotion ? 1 : Math.min(1, elapsed / ASSEMBLE_MS);
+      var assembleP = Math.min(1, elapsed / ASSEMBLE_MS);
       var viewDir = [
         Math.sin(yaw) * Math.cos(pitch),
         Math.sin(pitch),
@@ -1020,16 +1119,13 @@ aicf eval --dataset basic \
         activeBoxes.push({
           blk: blk,
           eased: eased,
-          x0: curX - blk.sx * 0.5, x1: curX + blk.sx * 0.5,
-          y0: curY - blk.sy * 0.5, y1: curY + blk.sy * 0.5,
-          z0: curZ - blk.sz * 0.5, z1: curZ + blk.sz * 0.5,
           curX: curX,
           curY: curY,
           curZ: curZ
         });
       });
 
-      // 基于轴对齐分离平面的精确拓扑遮挡排序（确保任意视角零穿模、零遮挡错误）
+      // 基于轴对齐分离平面的拓扑遮挡排序（任意视角零穿模、零遮挡错误）
       var n = activeBoxes.length;
       var adj = new Array(n);
       var indeg = new Array(n);
@@ -1041,17 +1137,17 @@ aicf eval --dataset basic \
         for (var j = i + 1; j < n; j++) {
           var B = activeBoxes[j];
           var behind = 0; // -1: A 在 B 后; +1: B 在 A 后
-          if (A.x1 <= B.x0 + EPS && Math.abs(viewDir[0]) > 1e-4) {
+          if (A.curX + A.blk.sx * 0.5 <= B.curX - B.blk.sx * 0.5 + EPS && Math.abs(viewDir[0]) > 1e-4) {
             behind = viewDir[0] > 0 ? -1 : 1;
-          } else if (B.x1 <= A.x0 + EPS && Math.abs(viewDir[0]) > 1e-4) {
+          } else if (B.curX + B.blk.sx * 0.5 <= A.curX - A.blk.sx * 0.5 + EPS && Math.abs(viewDir[0]) > 1e-4) {
             behind = viewDir[0] > 0 ? 1 : -1;
-          } else if (A.z1 <= B.z0 + EPS && Math.abs(viewDir[2]) > 1e-4) {
+          } else if (A.curZ + A.blk.sz * 0.5 <= B.curZ - B.blk.sz * 0.5 + EPS && Math.abs(viewDir[2]) > 1e-4) {
             behind = viewDir[2] > 0 ? -1 : 1;
-          } else if (B.z1 <= A.z0 + EPS && Math.abs(viewDir[2]) > 1e-4) {
+          } else if (B.curZ + B.blk.sz * 0.5 <= A.curZ - A.blk.sz * 0.5 + EPS && Math.abs(viewDir[2]) > 1e-4) {
             behind = viewDir[2] > 0 ? 1 : -1;
-          } else if (A.y1 <= B.y0 + EPS && Math.abs(viewDir[1]) > 1e-4) {
+          } else if (A.curY + A.blk.sy * 0.5 <= B.curY - B.blk.sy * 0.5 + EPS && Math.abs(viewDir[1]) > 1e-4) {
             behind = viewDir[1] > 0 ? -1 : 1;
-          } else if (B.y1 <= A.y0 + EPS && Math.abs(viewDir[1]) > 1e-4) {
+          } else if (B.curY + B.blk.sy * 0.5 <= A.curY - A.blk.sy * 0.5 + EPS && Math.abs(viewDir[1]) > 1e-4) {
             behind = viewDir[1] > 0 ? 1 : -1;
           }
           if (behind === -1) {
@@ -1090,7 +1186,7 @@ aicf eval --dataset basic \
         var blk = box.blk;
         var verts = cuboidVertices(box.curX, box.curY, box.curZ, blk.sx, blk.sy, blk.sz);
         var pts = verts.map(function (v) {
-          return rotAndProject(v[0], v[1], v[2], yaw, pitch, anchor.scale, anchor.ox, anchor.oy);
+          return rotAndProject(v[0], v[1], v[2], yaw, pitch, anchor.scale, ox, oy);
         });
 
         FACES.forEach(function (f) {
@@ -1102,30 +1198,30 @@ aicf eval --dataset basic \
           var nz = ux * vy - uy * vx;
           if (nz <= 0) return;
 
-          var nLen = Math.hypot(nx, ny, nz) || 1;
-          var ndotl = Math.max(0, (nx * LIGHT[0] + ny * LIGHT[1] + nz * LIGHT[2]) / nLen);
-          var shade = 0.44 + 0.56 * ndotl;
+          // 顶面略亮、侧面略暗：只是一点明暗提示，不做立体渲染
+          var shade = ny > 0.4 ? 1.6 : (nz > 0.2 ? 1.0 : 0.6);
 
-          ctx.globalAlpha = box.eased * anchor.bgOpacity;
-          ctx.fillStyle = shadeHex(blk.color, shade);
-          ctx.strokeStyle = shadeHex(blk.color, Math.min(1.18, shade + 0.24));
-          ctx.lineWidth = 0.9;
-          ctx.lineJoin = 'round';
+          ctx.fillStyle = blk.tone.fill;
+          ctx.strokeStyle = blk.tone.stroke;
+          ctx.lineWidth = 1;
+          ctx.lineJoin = 'miter';
           ctx.beginPath();
           ctx.moveTo(p0.x, p0.y);
           ctx.lineTo(p1.x, p1.y);
           ctx.lineTo(p2.x, p2.y);
           ctx.lineTo(p3.x, p3.y);
           ctx.closePath();
+          ctx.globalAlpha = anchor.alpha * box.eased * 0.35 * shade;
           ctx.fill();
+          ctx.globalAlpha = anchor.alpha * box.eased;
           ctx.stroke();
         });
       });
 
-      // 3. 绘制外层长方体线框前景边，形成包裹感
-      ctx.globalAlpha = 0.65 * anchor.bgOpacity;
-      ctx.strokeStyle = '#5eead4';
-      ctx.lineWidth = 1.15;
+      // 3. 外层长方体线框的正面边，形成包裹感
+      ctx.globalAlpha = anchor.alpha * 0.75;
+      ctx.strokeStyle = '#8e8c87';
+      ctx.lineWidth = 1;
       EDGES.forEach(function (e) {
         var a = outerPts[e[0]], b = outerPts[e[1]];
         if ((a.z + b.z) * 0.5 > 0) {
@@ -1138,15 +1234,14 @@ aicf eval --dataset basic \
 
       ctx.restore();
 
-      if (!reduceMotion) {
-        requestAnimationFrame(frame);
-      }
+      if (!reduceMotion) requestAnimationFrame(frame);
     }
 
     if (reduceMotion) {
+      // 不做动画：只画一帧，滚动时重画
+      frame(performance.now());
       window.addEventListener('scroll', function () { frame(performance.now()); }, { passive: true });
       window.addEventListener('resize', function () { frame(performance.now()); });
-      frame(performance.now());
     } else {
       requestAnimationFrame(frame);
     }
