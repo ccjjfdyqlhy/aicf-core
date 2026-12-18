@@ -103,3 +103,16 @@ def test_sdk_stateless_run():
     assert result.reply == "无状态单次运行"
     # run 不计入 conversation 历史
     assert len(agent.conversation.messages) == 0
+
+
+def test_create_engine_gives_the_standard_tools_its_cwd(tmp_path):
+    """The engine's cwd and the file tools' workspace have to be one place."""
+    from aicf.harness import create_engine
+
+    engine = create_engine(client=StubChatClient(responses=[]),
+                           tools="standard", cwd=str(tmp_path))
+    assert engine.assembled.loop.deps.workspace == str(tmp_path)
+    result = engine.assembled.loop.tools.get("file.write").run(
+        path="a.txt", content="x")
+    assert result.output["success"] is True
+    assert (tmp_path / "a.txt").read_text(encoding="utf-8") == "x"

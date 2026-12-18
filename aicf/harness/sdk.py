@@ -515,6 +515,10 @@ def create_engine(
     if engine_config is None:
         engine_config = preset.engine_config()
     workspace = cwd or options.get("workspace") or "."
+    # The engine runs every tool with this directory as its cwd; the
+    # standard tools resolve relative paths against their own workspace, so
+    # both have to be the same directory.
+    options.setdefault("workspace", workspace)
     agent = create_agent(
         model=model, api_key=api_key, base_url=base_url, client=client,
         system_prompt=system_prompt, tools=tools, preset=preset, **options,
