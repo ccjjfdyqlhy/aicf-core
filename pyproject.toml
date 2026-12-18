@@ -110,6 +110,8 @@ Issues = "https://github.com/ccjjfdyqlhy/aicf-core/issues"
 include = ["aicf", "aicf.*"]
 
 [tool.setuptools.package-data]
+# built-in agent presets (aicf/harness/agent/presets/*.yaml)
+"aicf.harness.agent" = ["presets/*.yaml"]
 # 评测集随包分发：装完 aicf-core 就有 `aicf eval --dataset basic` 可用，
 # 不需要再 clone 仓库才能跑通「90 秒上手」。
 #

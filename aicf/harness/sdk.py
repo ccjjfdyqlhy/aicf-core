@@ -18,6 +18,7 @@ from typing import Any, AsyncGenerator, Callable, Iterator, List, Optional, Unio
 
 from .agent.assembler import AgentAssembler, AgentSpec, AssembledAgent
 from .agent.loop import AgentLoop, AgentRunResult, StreamEvent
+from .agent.preset import PresetError, resolve_preset
 from .conversation import Conversation
 from aicf.infra.orchestrator.base import ChatMessage, IChatClient
 from aicf.infra.orchestrator.openai import OpenAICompatClient
@@ -70,9 +71,10 @@ class Agent:
         self,
         client: IChatClient,
         *,
-        system_prompt: str = "",
+        system_prompt: Optional[str] = None,
         tools: Optional[Union[List[Union[Tool, Callable]], str, dict]] = None,
-        max_steps: int = 8,
+        max_steps: Optional[int] = None,
+        preset: Any = None,
         workspace: Optional[str] = None,
         router_config: Optional[dict] = None,
         budget_config: Optional[dict] = None,
@@ -91,6 +93,20 @@ class Agent:
         agent_identity: Optional[Any] = None,
         decision_gate: Optional[Any] = None,
     ):
+        # The preset supplies what the caller left out: None means "whatever
+        # the preset says", an explicit value wins over the preset.
+        preset = resolve_preset(preset)
+        if system_prompt is None:
+            system_prompt = preset.system_prompt
+        if tools is None:
+            if preset.requires_engine():
+                raise PresetError(
+                    f'preset {preset.name!r} uses the session tools, which '
+                    'need an engine: build it with create_engine()')
+            tools = preset.agent_tools()
+        if max_steps is None:
+            max_steps = preset.max_steps
+        self.preset = preset
         self.client = client
         self.system_prompt_text = system_prompt
         self.conversation = Conversation()
@@ -103,13 +119,26 @@ class Agent:
         if isinstance(tools, str) or isinstance(tools, dict):
             tool_spec = tools
         elif isinstance(tools, list):
+            # "standard" asks for the whole set, "standard:<ns>" for one
+            # namespace.  The assembler already understands both; a list
+            # that named a namespace used to be dropped here without a word.
+            standard_all = False
+            standard_include: list[str] = []
             for item in tools:
                 if isinstance(item, Tool):
                     self.tool_registry.register(item)
                 elif callable(item):
                     self.tool_registry.register(tool_from_function(item))
                 elif isinstance(item, str) and item == "standard":
-                    tool_spec = "standard"
+                    standard_all = True
+                elif isinstance(item, str) and item.startswith("standard:"):
+                    namespace = item.split(":", 1)[1].strip()
+                    if namespace:
+                        standard_include.append(namespace)
+            if standard_all:
+                tool_spec = "standard"
+            elif standard_include:
+                tool_spec = {"standard": {"include": standard_include}}
 
         # 外部 MCP 工具源：str = YAML 路径 / list = 服务器列表 / dict = 完整配置
         mcp_spec: Optional[dict] = None
@@ -339,8 +368,9 @@ def create_agent(
     api_key: Optional[str] = None,
     base_url: Optional[str] = None,
     client: Optional[IChatClient] = None,
-    system_prompt: str = "You are a helpful assistant.",
+    system_prompt: Optional[str] = None,
     tools: Optional[Union[List[Union[Tool, Callable]], str, dict]] = None,
+    preset: Any = None,
     **options: Any,
 ) -> Agent:
     """SDK 快速工厂函数：一行代码创建嵌入式 Agent。
@@ -378,7 +408,7 @@ def create_agent(
     """
     options = dict(options)
 
-    max_steps = options.pop("max_steps", 8)
+    max_steps = options.pop("max_steps", None)
     workspace = options.pop("workspace", None)
     router_config = options.pop("router_config", None)
     budget_config = options.pop("budget_config", None)
@@ -417,6 +447,7 @@ def create_agent(
         system_prompt=system_prompt,
         tools=tools,
         max_steps=max_steps,
+        preset=preset,
         workspace=workspace,
         router_config=router_config,
         budget_config=budget_config,
@@ -443,13 +474,14 @@ def create_engine(
     api_key: Optional[str] = None,
     base_url: Optional[str] = None,
     client: Optional[IChatClient] = None,
-    system_prompt: str = "You are a helpful assistant.",
+    system_prompt: Optional[str] = None,
     tools: Optional[Union[List[Union[Tool, Callable]], str, dict]] = None,
     engine_config: Any = None,
     model_info: Any = None,
     session_store: Any = None,
     cwd: str = "",
     auto_start: bool = False,
+    preset: Any = None,
     **options: Any,
 ) -> Any:
     """Create a stateful :class:`ConversationEngine` with the same SDK wiring.
@@ -459,6 +491,13 @@ def create_engine(
     event sink, aside/compaction and the collaboration suite alive, so an
     application can drive a long-running session with ``engine.submit()``.
 
+    ``preset`` names the agent to build: a built-in preset (``default``,
+    ``bash``), a path to a YAML/JSON preset file, a mapping or an
+    ``AgentPreset``.  It supplies the system prompt, the tool set and the
+    context strategy; ``system_prompt``, ``tools`` and ``engine_config``
+    given here win over the preset.  Without a preset the built-in
+    ``default`` preset applies, which is the agent this factory always built.
+
     The returned engine is **not started** unless ``auto_start=True``; call
     ``await engine.start()`` inside your event loop, or use the async context
     helpers on ``Team``.  ``engine.assembled`` exposes the underlying
@@ -467,10 +506,18 @@ def create_engine(
     from .agent.engine import ConversationEngine
     from .agent.engine_config import EngineConfig, ModelInfo
 
+    preset = resolve_preset(preset)
+    tools_from_preset = tools is None
+    if system_prompt is None:
+        system_prompt = preset.system_prompt
+    if tools_from_preset:
+        tools = preset.agent_tools()
+    if engine_config is None:
+        engine_config = preset.engine_config()
     workspace = cwd or options.get("workspace") or "."
     agent = create_agent(
         model=model, api_key=api_key, base_url=base_url, client=client,
-        system_prompt=system_prompt, tools=tools, **options,
+        system_prompt=system_prompt, tools=tools, preset=preset, **options,
     )
     assembled = agent._assembled
     if model_info is None:
@@ -493,11 +540,20 @@ def create_engine(
         model=model_info,
         config=engine_config,
     )
+    # Tools that manage this engine's own context can only be built once the
+    # engine exists; the prefix is rebuilt so the model sees them.
+    # A caller who passed tools gets exactly those, engine-bound ones included.
+    engine_tools = preset.engine_tools(engine) if tools_from_preset else []
+    for tool in engine_tools:
+        assembled.loop.tools.register(tool, replace=True, source='preset')
+    if engine_tools:
+        engine.refresh_tools()
     # Keep the assembled object reachable for MCP setup, budget/meter access
     # and application introspection.  These are attributes on the engine,
     # not global state.
     engine.assembled = assembled
     engine.sdk_agent = agent
+    engine.preset = preset
     if auto_start:
         try:
             engine.start()

@@ -1,0 +1,13 @@
+# The stock harness agent: what create_agent() and create_engine() built
+# before presets existed.  Copy this file as the starting point for your own.
+name: default
+description: generic assistant prompt, no tools, automatic compaction
+system_prompt: You are a helpful assistant.
+tools: []
+max_steps: 8
+context:
+  auto_compact: true
+  compact_threshold: 85
+  keep_recent_turns: 2
+  reserved_output: 8192
+  compaction_reasoning_effort: low

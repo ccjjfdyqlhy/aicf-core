@@ -74,6 +74,7 @@ from .todo import TodoItem, TodoPlan, TodoStore, default_todo_path
 from .sdk import Agent, create_agent, create_engine, create_team, tool
 from .agent import (
     AgentManager,
+    AgentPreset,
     AgentRecord,
     AgentTypeSpec,
     AgentSettings,
@@ -84,6 +85,8 @@ from .agent import (
     EventSink,
     EVENT_KINDS,
     ModelInfo,
+    PresetError,
+    resolve_preset,
 )
 from .agent.swarm import Blackboard, SwarmMember, SwarmRunResult, SwarmRuntime
 from .agent.modes import AgentMode, ModeState
@@ -129,6 +132,9 @@ __all__ = [
     "ConversationEngine",
     "DurableAgentStore",
     "EngineConfig",
+    "AgentPreset",
+    "PresetError",
+    "resolve_preset",
     "EngineSnapshot",
     "EventSink",
     "EVENT_KINDS",

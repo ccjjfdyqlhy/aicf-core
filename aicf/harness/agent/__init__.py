@@ -18,6 +18,7 @@ from .engine_config import (
     ReasoningSettings, ThinkingSettings,
 )
 from .engine import ConversationEngine, EngineSnapshot
+from .preset import AgentPreset, PresetError, resolve_preset
 from .collab import AgentManager, AgentRecord, AgentTypeSpec
 from .durable import DurableAgentStore
 
@@ -47,6 +48,9 @@ __all__ = [
     "SwarmRunResult",
     "ConversationEngine",
     "EngineSnapshot",
+    "AgentPreset",
+    "PresetError",
+    "resolve_preset",
     "AgentManager",
     "AgentRecord",
     "DurableAgentStore",
