@@ -1,0 +1,15 @@
+# One interactive tool, a two-sentence prompt, and an agent that keeps its
+# own context small.  The engine does not compact on its own here: the
+# session tools let the agent inspect its context and replace what it no
+# longer needs.  The budget still applies, so a context the agent never
+# compacts is trimmed once it no longer fits.
+name: bash
+description: bash only, short prompt, agent-managed context
+system_prompt: |
+  You are a coding agent with a bash tool. Do the work in small steps and check the result.
+  Your context is finite: use the session tools to inspect it and compact what you no longer need.
+tools:
+  - builtin: bash
+  - builtin: session
+context:
+  auto_compact: false

@@ -975,6 +975,53 @@ class ConversationEngine:
         return removed
 
 
+    # -- agent-managed context --
+    def context_status(self) -> dict[str, Any]:
+        """Token and segment counts for the request the next round sends."""
+        with self._lock:
+            budget = self._budget()
+            segments = self.conversation.segments()
+            return {
+                'tokens': self.conversation.estimated_tokens(),
+                'usable_tokens': budget.usable(),
+                'context_window': self._model.context_window,
+                'reserved_output': budget.reserved_output,
+                'stable_tokens': budget.stable_tokens,
+                'segments': len(segments),
+                'history_segments': sum(1 for segment in segments
+                                        if segment['where'] == 'history'),
+                'messages': (len(self.conversation.committed)
+                             + len(self.conversation.draft)),
+                'archived_messages': len(self.conversation.archived),
+                'auto_compact': bool(self.config.context.auto_compact),
+                'compact_threshold_percent':
+                    self.config.context.compact_threshold,
+            }
+
+    def context_segments(self) -> list[dict[str, Any]]:
+        """The request view as segments, oldest first."""
+        with self._lock:
+            return self.conversation.segments()
+
+    def compact_segments(self, first: int, last: int,
+                         summary: str) -> dict[str, Any]:
+        """Replace chosen segments with a summary the caller wrote.
+
+        The session tools call this from a worker thread while a turn is
+        running, so the mutation happens under the engine lock.
+        """
+        with self._lock:
+            result = self.conversation.compact_segments(first, last, summary)
+        self.sink.emit('compaction_start', {})
+        self.sink.emit('compaction_end', {
+            'text': '', 'removed': result['removed_messages']})
+        self.add_notice(
+            f"Compacted segments {first}-{last}: "
+            f"{result['removed_messages']} messages, "
+            f"{result['tokens_before']} -> {result['tokens_after']} tokens.")
+        return result
+
+
 def _assistant_message(content: str, reasoning: str,
                        tool_calls: list[dict] | None = None) -> dict[str, Any]:
     message: dict[str, Any] = {'role': 'assistant', 'content': content or None}

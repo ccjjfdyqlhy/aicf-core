@@ -378,6 +378,89 @@ class ManagedConversation:
         self._touch()
         return len(plan.removed)
 
+    def segments(self) -> list[dict[str, Any]]:
+        """Describe the request view as segments, oldest first.
+
+        A segment starts at a user message and runs up to the next one, so it
+        is a whole unit: it never ends between a tool call and its result.
+        ``where`` says whether the segment is committed history or part of
+        the turn in flight.
+        """
+        view = self.request_messages()
+        boundary = len(self.committed)
+        described: list[dict[str, Any]] = []
+        position = 0
+        for index, group in enumerate(_conversation_groups(view), start=1):
+            described.append({
+                'index': index,
+                'where': 'history' if position < boundary else 'current_turn',
+                'messages': len(group),
+                'tokens': estimate_tokens(group),
+                'preview': _message_text(group[0], limit=160),
+                'tools': _group_tools(group),
+            })
+            position += len(group)
+        return described
+
+    def compact_segments(self, first: int, last: int,
+                         summary: str) -> dict[str, Any]:
+        """Replace segments ``first``..``last`` with one summary message.
+
+        Segment numbers are the ones ``segments()`` reports (1-based, oldest
+        first).  The request that opened the turn in flight is never removed:
+        a range that covers it keeps that one message and drops the rest.
+        Raises ``ValueError`` when the range is empty, out of bounds, has no
+        summary, or holds nothing but the running request.
+        """
+        text = (summary or '').strip()
+        if not text:
+            raise ValueError('summary must not be empty')
+        view = self.request_messages()
+        groups = _conversation_groups(view)
+        if not 1 <= first <= last <= len(groups):
+            raise ValueError(
+                f'segments must satisfy 1 <= first <= last <= {len(groups)}')
+        start = sum(len(group) for group in groups[:first - 1])
+        end = start + sum(len(group) for group in groups[first - 1:last])
+        boundary = len(self.committed)
+        # The draft opens with the request of the running turn.  Removing it
+        # would leave the turn answering a question the model can no longer
+        # see, so a range that reaches into the draft keeps that message.
+        kept = [view[boundary]] if start <= boundary < end else []
+        kept_ids = {id(message) for message in kept}
+        removed = [message for message in view[start:end]
+                   if id(message) not in kept_ids]
+        if not removed:
+            raise ValueError('nothing to compact: the range holds only the '
+                             'request of the running turn')
+        message = {'role': 'user',
+                   'content': f'<conversation_summary>\n{text}\n'
+                              '</conversation_summary>'}
+        head, tail = view[:start], view[end:]
+        if start >= boundary:
+            committed = view[:boundary]
+            draft = head[boundary:] + [message] + kept + tail
+        elif end <= boundary:
+            committed = head + [message] + tail[:boundary - end]
+            draft = tail[boundary - end:]
+        else:
+            committed = head + [message]
+            draft = kept + tail
+        before = self.estimated_tokens()
+        self.archived.extend(removed)
+        self.committed[:] = committed
+        self.draft[:] = draft
+        self.stable_prefix = replace(
+            self.stable_prefix, generation=self.stable_prefix.generation + 1)
+        self._touch()
+        return {
+            'segments': [first, last],
+            'removed_messages': len(removed),
+            'tokens_before': before,
+            'tokens_after': self.estimated_tokens(),
+            'kept_active_request': bool(kept),
+        }
+
     def invalidate(self) -> None:
         """Drop cached estimates after the message lists were replaced."""
         self._touch()
@@ -424,6 +507,23 @@ def _conversation_groups(messages: list[dict[str, Any]]) -> list[list[dict[str, 
             groups.append([])
         groups[-1].append(message)
     return groups
+
+
+def _group_tools(group: list[dict[str, Any]]) -> list[str]:
+    """Names of the tools a segment called, in order, without repeats."""
+    names: list[str] = []
+    for message in group:
+        calls = message.get('tool_calls') or []
+        if isinstance(calls, dict):
+            calls = [calls]
+        for call in calls:
+            if not isinstance(call, dict):
+                continue
+            function = call.get('function')
+            name = str((function or {}).get('name', '') or call.get('name', ''))
+            if name and name not in names:
+                names.append(name)
+    return names
 
 
 def _message_text(message: dict[str, Any], limit: int = 600) -> str:
