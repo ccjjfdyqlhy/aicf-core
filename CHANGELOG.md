@@ -10,6 +10,12 @@
 
 ## [Unreleased]
 
+### Added
+
+- Agent presets (`aicf.harness.agent.preset`): `create_agent(preset=...)` and `create_engine(preset=...)` take a built-in name, a YAML/JSON file, a mapping or an `AgentPreset`. The preset supplies the system prompt, the tool set and the context strategy; explicit arguments still win. The built-in `default` preset is the agent the factories built before.
+- The built-in `bash` preset: one persistent shell tool, a two-sentence prompt, and an agent that manages its own context.
+- Session tools (`session_status`, `session_history`, `session_compact`): an agent inspects its context and replaces chosen segments with a summary it writes. The request of the running turn is never removed.
+
 ### Changed
 
 - Strata runtime and the `Qwen3.8-Flash-Next` (IQ1_M) weights were moved off this machine to the `/mnt/nas` cold-storage disk (`/mnt/nas/Strata`, `/mnt/nas/Strata-data`); `~/Strata` is gone and `~/Strata-data` is now a symlink to the NAS copy. The model is no longer registered in aicf_ui.

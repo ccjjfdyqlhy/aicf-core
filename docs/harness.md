@@ -409,3 +409,67 @@ agent 轨迹 ──▶ aicf/harness/learning/dataset_builder ──▶ JSONL
 - [ ] 改 `AgentLoop` 后，`run_async` 与 `run_stream` **两条路径要一起验证**——
       历史上它们多次出现行为不一致（收束轮补丁就是这么来的）。
 - [ ] 跑 `python -m pytest tests/test_harness_*.py -q`。
+
+## 10. Agent presets
+
+A preset is the agent an application gets: init prompt, tool set and context strategy in one named object.
+`create_agent(preset=...)` and `create_engine(preset=...)` take one; what the caller passes explicitly still wins.
+Without a preset the built-in `default` preset applies, which is the agent the factories built before presets existed.
+
+```python
+from aicf.harness import create_engine
+
+engine = create_engine(model="deepseek-chat", api_key="sk-...", preset="bash")
+engine = create_engine(model="deepseek-chat", api_key="sk-...", preset="presets/my-agent.yaml")
+```
+
+`preset` accepts a built-in name, a path to a YAML or JSON file, a mapping, or an `AgentPreset`.
+The presets shipped with the harness live in `aicf/harness/agent/presets/`; copy one as the starting point for your own.
+
+### 10.1 Preset file
+
+| key | what it does |
+|---|---|
+| `name` | preset name |
+| `description` | one line for humans |
+| `system_prompt` | the init prompt |
+| `tools` | list of tool references |
+| `context` | overrides for `ContextSettings` |
+| `engine` | overrides for the rest of `EngineConfig` |
+| `max_steps` | tool rounds per turn on the `create_agent` path |
+
+`context` accepts `auto_compact`, `compact_threshold`, `keep_recent_turns`, `reserved_output` and `compaction_reasoning_effort`.
+`engine` accepts `reasoning`, `thinking`, `hold`, `agents`, `max_output_tokens`, `checkpoint_interval` and `max_continuations`.
+
+| tool reference | what it installs |
+|---|---|
+| `standard` | the whole standard tool set |
+| `standard:file`, or `builtin: standard` with `include: [file, text]` | the named namespaces |
+| `bash` | the persistent shell session as one tool |
+| `session` | the session tools bound to the engine |
+| `import: package.module:callable` with optional `args` | tools from your own factory |
+
+An unknown key, an unknown setting or a wrong type raises `PresetError` when the preset loads, not at the first turn.
+
+### 10.2 Built-in presets
+
+- `default`: the generic assistant prompt, no tools, automatic compaction.
+- `bash`: one interactive tool, a two-sentence prompt, and an agent that manages its own context.
+
+### 10.3 Session tools
+
+The `session` reference installs three tools that work on the engine's own conversation.
+
+| tool | what it does |
+|---|---|
+| `session_status` | tokens used and usable, segments, messages, and whether the engine compacts by itself |
+| `session_history` | the segments of the context, oldest first, with size, tools and a preview |
+| `session_compact` | replaces segments `first`..`last` with a summary the agent writes |
+
+A segment starts at a user message and runs to the next one, so a range never cuts a tool call from its result.
+The request of the running turn is never removed.
+The tools only answer the agent they are bound to; a sub-agent that shares the registry is refused.
+A preset that names `session` needs `create_engine`; `create_agent` has no conversation to manage and raises `PresetError`.
+
+With `auto_compact: false` the engine never compacts on its own.
+The budget still applies: a context that no longer fits is trimmed by the deterministic fallback in `enforce_budget`.
