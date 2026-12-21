@@ -10,8 +10,13 @@
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-21
+
 ### Added
 
+- The command deny net (`aicf.harness.tools.denylist`): `CommandGuard`, `CommandRule`, `CommandGate`, `DenyListPolicy` and `DenyVerdict`. It refuses a command outright and never asks a human, because the applications that need it are autonomous assistants with nobody at the keyboard. Two layers cover it: regex rules over the raw command line and token rules that reuse the sandbox path helpers so a write target resolves the way the sandbox resolves it.
+- `ToolRegistry.attach_guard(...)`: the registry routes every tool call through a guard object with an `execute(tool, args)` coroutine. Without a guard the registry calls the handler directly, which is the old behavior.
+- Concurrent sentence synthesis (`aicf.harness.voice.ConcurrentSentenceSpeaker`): the sentences are synthesized a few at a time and yielded in the order they were written, so the listener never hears a sentence out of order and one failed sentence does not take the rest of the turn down.
 - Agent presets (`aicf.harness.agent.preset`): `create_agent(preset=...)` and `create_engine(preset=...)` take a built-in name, a YAML/JSON file, a mapping or an `AgentPreset`. The preset supplies the system prompt, the tool set and the context strategy; explicit arguments still win. The built-in `default` preset is the agent the factories built before.
 - The built-in `bash` preset: one persistent shell tool, a two-sentence prompt, and an agent that manages its own context.
 - Session tools (`session_status`, `session_history`, `session_compact`): an agent inspects its context and replaces chosen segments with a summary it writes. The request of the running turn is never removed.
@@ -24,6 +29,7 @@
 
 ### Fixed
 
+- The conversation engine resolves the internal tool name from the name the provider sent. The schema encodes the dots away (`plan.create_goal` becomes `plan__create_goal`), so a dotted tool used to show up in the schema and then fail to be called.
 - Local engines now write their stdout/stderr to `~/.aicf/engine_logs/<model>.log` instead of `/dev/null`. Engine failures (CUDA OOM, bad arguments, crashes) were previously invisible — the only symptom was "connection reset" plus "local process exited", with no way to tell what the engine actually said.
 - `ModelOrchestrator.load_model` now recovers from VRAM exhaustion by making room: when a local engine fails to start and its log shows a CUDA allocation failure, lower-priority loaded models are unloaded (lowest priority first) and the start is retried. Manual loads bypassed the scheduler's slot logic entirely, so a high-priority model previously died with "cudaMalloc failed: out of memory" instead of taking the memory from the lower-priority model that was holding it. Only models with a **strictly lower** priority are evicted; `resident` models are still never unloaded.
 
