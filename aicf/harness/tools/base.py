@@ -198,6 +198,7 @@ class ToolRegistry:
 
     def __init__(self):
         self._tools: dict[str, Tool] = {}
+        self._guard: Any = None
 
     def register(self, tool: Tool, *, replace: bool = False) -> Tool:
         if tool.name in self._tools and not replace:
@@ -213,6 +214,23 @@ class ToolRegistry:
             parameters=parameters or {"type": "object", "properties": {}},
             async_mode=async_mode,
         ))
+
+    def attach_guard(self, guard: Any) -> 'ToolRegistry':
+        """Route every tool call through a guard.
+
+        The guard is any object with an ``execute(tool, args)`` coroutine
+        method, usually a ``harness.tools.guard.ToolGuard``. Without one the
+        registry calls the handler directly, which is the legacy behavior.
+        """
+        self._guard = guard
+        return self
+
+    @property
+    def guard(self) -> Any:
+        return self._guard
+
+    def detach_guard(self) -> None:
+        self._guard = None
 
     def get(self, name: str) -> Optional[Tool]:
         return self._tools.get(name)
@@ -234,6 +252,12 @@ class ToolRegistry:
         tool = self.get(name)
         if tool is None:
             return ToolResult.fail(f"工具不存在: {name}")
+        if self._guard is not None:
+            guarded = await self._guard.execute(tool, args)
+            result = getattr(guarded, 'result', guarded)
+            if isinstance(result, ToolResult):
+                return result
+            return ToolResult.ok(result)
         return await tool.run_async(**args)
 
     def has(self, name: str) -> bool:

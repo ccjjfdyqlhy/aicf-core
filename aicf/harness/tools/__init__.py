@@ -2,6 +2,13 @@
 # 通用工具抽象 — Tool / ToolRegistry / 自动构建。
 
 from .base import Tool, ToolResult, ToolRegistry, from_wire_name, to_wire_name
+from .denylist import (
+    CommandGate,
+    CommandGuard,
+    CommandRule,
+    DenyListPolicy,
+    DenyVerdict,
+)
 from .context import (
     ToolContext,
     current_context,
@@ -29,4 +36,5 @@ __all__ = [
     "resolve_path",
     "AnnotatedTool", "ManagedToolRegistry",
     "ShellSessions", "session_shell_tool",
+    "CommandGuard", "CommandRule", "CommandGate", "DenyListPolicy", "DenyVerdict",
 ]

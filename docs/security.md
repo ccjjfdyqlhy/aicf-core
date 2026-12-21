@@ -309,6 +309,69 @@ audit.delegation{from, to, scopes}
 
 ---
 
+## 十、拒绝网：只拒不问
+
+审批这一环对**自主系统**是不成立的：语音助手在开车、在睡觉、或者人根本
+不在机器旁边，审批请求等到的只会是超时 —— 而超时等于拒绝，工具就废了。
+
+所以框架另外提供一条只做拒绝、不做审批的路：
+
+```python
+from aicf.harness.tools import CommandGuard, DenyListPolicy
+
+guard = CommandGuard()                      # 内置的规则表
+policy = DenyListPolicy(guard)              # 默认放行，命中才拒
+```
+
+`DenyListPolicy` 实现的还是 `PolicyEngine` 协议，区别只有一条：
+**它永远不会返回「需要审批」**。命中规则就拒绝，没命中就放行。
+
+规则分两层：
+
+| 层 | 判什么 | 例子 |
+|---|---|---|
+| 正则规则 | 命令行的**文本形状** | fork bomb、`curl … \| sh`、`shutdown` |
+| token 规则 | 命令的**参数** | `rm -rf /`、`dd of=/dev/sda`、`> /etc/passwd` |
+
+token 层复用沙箱的路径工具（`tokenize` / `extract_write_targets`），
+所以「写到哪里」和沙箱的判定是同一套口径。
+
+### 边界：只拦没有善意解释的
+
+规则表刻意很窄。它拦的是「怎么解释都不像正常干活」的那些：
+
+- 递归删掉根目录、家目录或整棵子树
+- 往裸盘设备写、格式化文件系统
+- fork bomb、把远端脚本管进 shell
+- 写系统目录（`/etc`、`/boot`、`/sys`、`/proc` …）、删系统文件
+- 读私钥与凭据文件
+- 关机、重启、删用户、清历史
+
+它**不拦**日常操作：`rm -rf build`、`rm -rf *.log`、`rm -rf /tmp/scratch`、
+往 `/tmp` 写文件、读普通文件。
+
+理由：自主系统的正确姿态是「挡致命的，不挡日常的」。拦多了，模型会学会
+绕路，工具也就废了。
+
+### 挂在哪儿
+
+`CommandGuard` 不依赖注册表，可以直接挂在**执行原语**上：
+
+```python
+verdict = guard.check(cmd)
+if not verdict.allowed:
+    return refuse(verdict)
+```
+
+挂在原语上而不是挂在工具调用上，是因为同一个技能会从好几条路进来
+（对话链、后台子代理、批量执行、异步任务池）。挂在工具调用上会漏掉
+后面那几条。
+
+需要按工具名拒绝时（比如把外部来源的 MCP 工具整体拒掉），
+`DenyListPolicy(denied_tools=…, denied_prefixes=…)` 加上注册表守卫即可。
+
+---
+
 ## 相关
 
 - [roadmap_1.0.0-rc0.md](roadmap_1.0.0-rc0.md) —— 计划与验收清单
