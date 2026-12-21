@@ -92,7 +92,7 @@ from .agent.swarm import Blackboard, SwarmMember, SwarmRunResult, SwarmRuntime
 from .agent.modes import AgentMode, ModeState
 from .agent.team import Team
 
-__version__ = "1.0.3"
+__version__ = "1.1.0"
 
 __all__ = [
     "Runtime",
