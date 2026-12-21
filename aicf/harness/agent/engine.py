@@ -30,6 +30,7 @@ from ..conversation import (
     repair_messages, stream_compact,
 )
 from ..images import MARKER_RE, image_marker
+from ..tools.base import from_wire_name
 from ..tools.context import ToolContext, pop_context, push_context
 from ..tools.registry import ManagedToolRegistry
 from ..paths import state_file
@@ -828,6 +829,16 @@ class ConversationEngine:
         del self._usage_records[:-200]
         self.sink.emit('usage', dict(record))
 
+    def _resolve_tool_name(self, wire: str) -> str:
+        """Restore the internal tool name from the name the provider sent.
+
+        The schema is sent to the provider with the dots in a tool name
+        encoded away (``plan.create_goal`` -> ``plan__create_goal``). The
+        callback has to be decoded again, otherwise a dotted tool is
+        visible in the schema but cannot be called.
+        """
+        return from_wire_name(wire, self._registry.names())
+
     async def _execute_tools(self, full: str, thinking: str,
                              tool_calls: list[dict[str, Any]]) -> bool:
         """Run the round's tools; False when the turn was interrupted."""
@@ -860,7 +871,8 @@ class ConversationEngine:
             context_token = push_context(context)
             try:
                 text, file_diff, error = await asyncio.to_thread(
-                    self._registry.execute, call['name'], dict(call['args']))
+                    self._registry.execute, self._resolve_tool_name(call['name']),
+                    dict(call['args']))
             finally:
                 pop_context(context_token)
             normalized = normalize_tool_result(call['name'], text)['text']

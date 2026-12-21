@@ -128,6 +128,43 @@ def test_chat_turn_with_tool_round(tmp_path):
     assert client.calls == 2
 
 
+def test_dotted_tool_name_is_restored_from_the_wire_name(tmp_path):
+    """A dotted tool is visible in the schema, so it has to be callable.
+
+    The schema encodes the dots away (plan.create_goal -> plan__create_goal).
+    The callback has to be decoded again, otherwise the model sees a tool it
+    cannot call.
+    """
+    client = ScriptedClient([
+        [{'tool_calls': [{'index': 0, 'id': 'c1', 'name': 'plan__create_goal',
+                          'arguments': '{"title": "write the plan"}'}]},
+         {'finish': 'tool_calls'}],
+        ['planned', {'finish': 'stop'}],
+    ])
+    store = SessionStore(tmp_path)
+    registry = ManagedToolRegistry()
+    registry.register(AnnotatedTool(
+        name='plan.create_goal', description='create a goal', read_only=True,
+        parameters={'type': 'object',
+                    'properties': {'title': {'type': 'string'}},
+                    'required': ['title']},
+        handler=lambda title: f'goal: {title}'))
+    engine = ConversationEngine(
+        client=client, registry=registry, store=store,
+        system_provider=lambda: 'sys', cwd=str(tmp_path),
+        model=_model(), config=_config())
+
+    async def main():
+        engine.start()
+        engine.submit('make a plan')
+        await _wait_idle(engine)
+        await engine.shutdown()
+
+    asyncio.run(main())
+    items = engine.items_snapshot()
+    assert items[1].output == 'goal: write the plan'
+
+
 def test_usage_and_status_events(tmp_path):
     client = ScriptedClient([
         ['hello', {'usage': {'prompt_tokens': 100, 'completion_tokens': 5}},
