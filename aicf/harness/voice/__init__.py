@@ -26,6 +26,7 @@ from .streaming import (
     SentenceStreamSpeaker,
     TTSClientPort,
 )
+from .concurrent import ConcurrentSentenceSpeaker, SpeechSegment
 
 __all__ = [
     # 流式朗读
@@ -45,4 +46,7 @@ __all__ = [
     'VoiceTurn',
     'SessionState',
     'Heartbeat',
+    # Concurrent sentence synthesis
+    'ConcurrentSentenceSpeaker',
+    'SpeechSegment',
 ]
