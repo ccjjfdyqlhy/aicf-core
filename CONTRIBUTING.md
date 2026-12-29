@@ -116,3 +116,32 @@ flow). bump the version in `pyproject.toml` in the release commit.
 the pending publisher on pypi must point at this repository under its
 current name (`aicf-core`); it was renamed from `DSN-exp` when the
 monorepo was split.
+
+### the release page is generated, not written
+
+pushing a `v*` tag runs `release.yml`, which publishes to pypi **and**
+creates the matching github release page. the page body is not written by
+hand: `scripts/release_page.py` takes it from `docs/releases/<version>.md`
+if that file exists, otherwise from the `## [<version>]` section of
+`CHANGELOG.md`. so the page and the changelog cannot disagree.
+
+the two jobs are independent on purpose. a pypi failure does not block the
+page, and vice versa — the coupling is what left four versions on pypi with
+no release page at all.
+
+to fill in pages that are missing (for example after a failed run):
+
+    # publish a page for one tag
+    gh workflow run release.yml -f tag=v1.0.2
+
+    # publish a page for every tag that does not have one yet
+    gh workflow run release.yml
+
+backfilling stops below 1.0.0 on purpose: those releases shipped a broken
+wheel (see `docs/releases/v1.0.0.md`), and a page saying
+`pip install aicf-core==0.6.2` would be an invitation to install something
+that does not work.
+
+to see what a page would look like without publishing it:
+
+    python scripts/release_page.py --tag v1.1.0 --dry-run

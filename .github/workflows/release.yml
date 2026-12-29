@@ -1,4 +1,5 @@
-# release flow: pushing a v* tag builds, tests and publishes to pypi.
+# release flow: pushing a v* tag builds, tests and publishes to pypi,
+# and publishes the matching github release page.
 #
 # This uses pypi trusted publishing. Configure it once on pypi:
 # owner=ccjjfdyqlhy, repository=aicf-core, workflow=release.yml,
@@ -6,16 +7,30 @@
 #
 # The repository was renamed from DSN-exp to aicf-core, so the pypi publisher
 # must point at the current repository name or the upload returns 403.
+#
+# The pypi publish and the github release page are **two independent jobs**
+# on purpose. They used to be one thing (the page was made by hand, later),
+# and that coupling is why the repo ended up with four versions on pypi and
+# no release page: a pypi failure meant no page, and a re-run of the failed
+# publish hit "version already exists" and never got to the page. Keeping
+# them apart means each can be retried on its own.
 
 name: release
 
 on:
   push:
     tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: >-
+          tag to publish a page for (e.g. v1.0.2). Leave empty to publish a
+          page for every tag that does not have one yet.
+        required: false
+        type: string
 
 permissions:
   contents: read
-  id-token: write   # required for trusted publishing (OIDC)
 
 concurrency:
   group: release-${{ github.ref }}
@@ -23,10 +38,19 @@ concurrency:
 
 jobs:
   release:
+    # the forward path: a pushed tag means "this version is going out".
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     environment: pypi
+    permissions:
+      contents: read
+      id-token: write   # required for trusted publishing (OIDC)
     steps:
       - uses: actions/checkout@v4
+        with:
+          # all tags, not just this one: the page job decides which release
+          # gets the "latest" badge by comparing against every tag.
+          fetch-depth: 0
 
       - uses: actions/setup-python@v5
         with:
@@ -69,3 +93,55 @@ jobs:
 
       - name: publish to pypi
         uses: pypa/gh-action-pypi-publish@release/v1
+
+      - name: keep the built artifacts for the release page
+        # The page attaches the same wheel and sdist that went to pypi, so
+        # someone without a pypi mirror can still install the exact bytes.
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/*
+          if-no-files-found: error
+
+  github-release:
+    # the release page. Runs for a pushed tag (a new version) and for a
+    # manual dispatch (backfilling the pages that were never created).
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write   # creating a release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: download the built artifacts
+        # Only present for the pushed-tag path; the backfill path has no
+        # artifacts (those versions were built long ago) and publishes the
+        # page without attachments.
+        if: github.event_name == 'push'
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+
+      - name: publish the release page
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DISPATCH_TAG: ${{ inputs.tag }}
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            # attach the wheel and the sdist that just went to pypi
+            python scripts/release_page.py \
+              --tag "${GITHUB_REF_NAME}" --assets-dir dist
+          elif [ -n "$DISPATCH_TAG" ]; then
+            # a backfilled version was built long ago; it has no local
+            # artifacts to attach, only the notes.
+            python scripts/release_page.py --tag "$DISPATCH_TAG"
+          else
+            # no tag given: fill in every page that is still missing.
+            python scripts/release_page.py --all-tags
+          fi
