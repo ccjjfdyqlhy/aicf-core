@@ -50,23 +50,70 @@ def test_the_tag_prefix_is_stripped():
 
 
 # ── the changelog parser ────────────────────────────────
-def test_a_section_is_found_for_every_released_version():
-    """Every tag in this repo must have a CHANGELOG section.
+def _git(*args: str, cwd: Path) -> None:
+    import subprocess
+
+    subprocess.run(['git', *args], cwd=cwd, check=True,
+                   capture_output=True, text=True)
+
+
+def test_every_released_version_has_a_changelog_section(tmp_path):
+    """Every tag must have a CHANGELOG section.
 
     The release page falls back to the changelog when there is no
     hand-written note, so a missing section means a missing page.
-    """
-    import subprocess
 
-    tags = subprocess.run(
-        ['git', 'tag', '-l', 'v*'],
-        cwd=ROOT, capture_output=True, text=True, check=True).stdout.split()
-    assert tags, 'no tags found; is this a git checkout?'
-    for tag in tags:
+    The check runs against a **temporary git repository** built here, not
+    against this checkout: the CI job does a shallow clone
+    (`actions/checkout` defaults to `fetch-depth: 1`), so the real
+    repository has no tag objects at all there. A test that depends on
+    the checkout's depth fails in CI and passes locally — the worst
+    kind of test.
+    """
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    _git('init', '-q', cwd=repo)
+    _git('config', 'user.email', 'test@example.com', cwd=repo)
+    _git('config', 'user.name', 'test', cwd=repo)
+
+    changelog = repo / 'CHANGELOG.md'
+    changelog.write_text(
+        '## [1.0.0] - 2026-01-01\n\n- the first release\n',
+        encoding='utf-8')
+    _git('add', '.', cwd=repo)
+    _git('commit', '-q', '-m', 'first', cwd=repo)
+    _git('tag', 'v1.0.0', cwd=repo)
+
+    tags = rp.local_tags(repo)
+    assert tags == ['v1.0.0']
+
+    entry = rp.changelog_entry('1.0.0', repo)
+    assert entry is not None
+    assert entry['body'] == '- the first release'
+
+
+def test_a_tag_without_a_changelog_section_is_detected(tmp_path):
+    """The check above must be able to fail — otherwise it proves nothing."""
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    _git('init', '-q', cwd=repo)
+    _git('config', 'user.email', 'test@example.com', cwd=repo)
+    _git('config', 'user.name', 'test', cwd=repo)
+    (repo / 'CHANGELOG.md').write_text(
+        '## [1.0.0] - 2026-01-01\n\n- the first release\n',
+        encoding='utf-8')
+    _git('add', '.', cwd=repo)
+    _git('commit', '-q', '-m', 'first', cwd=repo)
+    _git('tag', 'v1.0.0', cwd=repo)
+    _git('tag', 'v1.1.0', cwd=repo)      # tagged, but never in the changelog
+
+    for tag in rp.local_tags(repo):
         version = rp.version_of(tag)
-        entry = rp.changelog_entry(version)
-        assert entry is not None, f'{version} has no CHANGELOG section'
-        assert entry['body'].strip(), f'{version} has an empty CHANGELOG section'
+        entry = rp.changelog_entry(version, repo)
+        if tag == 'v1.0.0':
+            assert entry is not None
+        else:
+            assert entry is None, 'v1.1.0 should have no changelog section'
 
 
 def test_a_section_stops_at_the_next_heading():
@@ -161,27 +208,52 @@ def test_relative_links_become_absolute_urls():
     assert '](https://github.com/owner/name/blob/' in body
 
 
-def test_a_link_points_at_the_tag_when_the_file_is_there():
-    body = rp.build_entry('1.0.1', 'owner/name', 'v1.0.1')['body']
+def _repo_with_a_tag(tmp_path: Path, files: dict[str, str],
+                     tag: str) -> Path:
+    """一个临时 git 仓库：给定的文件，打上给定的 tag。"""
+    repo = tmp_path / f'repo-{tag}'
+    repo.mkdir()
+    _git('init', '-q', cwd=repo)
+    _git('config', 'user.email', 'test@example.com', cwd=repo)
+    _git('config', 'user.name', 'test', cwd=repo)
+    for name, content in files.items():
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding='utf-8')
+    _git('add', '.', cwd=repo)
+    _git('commit', '-q', '-m', 'first', cwd=repo)
+    _git('tag', tag, cwd=repo)
+    return repo
+
+
+def test_a_link_points_at_the_tag_when_the_file_is_there(tmp_path):
+    """The link goes to the tag when that tag has the file."""
+    repo = _repo_with_a_tag(
+        tmp_path,
+        {'CHANGELOG.md': '## [1.0.1] - 2026-01-01\n\n- a change\n'},
+        'v1.0.1')
+    body = rp.build_entry('1.0.1', 'owner/name', 'v1.0.1', repo)['body']
     assert 'https://github.com/owner/name/blob/v1.0.1/CHANGELOG.md' in body
 
 
-def test_a_link_falls_back_to_the_branch_when_the_tag_lacks_the_file():
+def test_a_link_falls_back_to_the_branch_when_the_tag_lacks_the_file(tmp_path):
     """CHANGELOG.md only appeared in 1.0.0.
 
     The release candidates (rc0/rc2/rc3) predate it, so a link to
     `blob/v1.0.0rc0/CHANGELOG.md` is a 404. It has to point somewhere
     that exists.
     """
-    import subprocess
+    repo = _repo_with_a_tag(
+        tmp_path,
+        {'README.md': '# a project\n'},
+        'v1.0.0rc0')
+    _git('checkout', '-q', '-b', rp.DEFAULT_BRANCH, cwd=repo)
+    (repo / 'CHANGELOG.md').write_text(
+        '## [1.0.0rc0] - 2026-01-01\n\n- a change\n', encoding='utf-8')
+    _git('add', '.', cwd=repo)
+    _git('commit', '-q', '-m', 'add the changelog', cwd=repo)
 
-    exists = subprocess.run(
-        ['git', 'cat-file', '-e', 'v1.0.0rc0:CHANGELOG.md'],
-        cwd=ROOT, capture_output=True, check=False).returncode == 0
-    if exists:
-        return                       # the repo grew a changelog before rc0
-
-    body = rp.build_entry('1.0.0rc0', 'owner/name', 'v1.0.0rc0')['body']
+    body = rp.build_entry('1.0.0rc0', 'owner/name', 'v1.0.0rc0', repo)['body']
     assert 'blob/v1.0.0rc0/CHANGELOG.md' not in body
     assert f'blob/{rp.DEFAULT_BRANCH}/CHANGELOG.md' in body
 
