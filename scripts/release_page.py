@@ -49,6 +49,9 @@ API = 'https://api.github.com'
 #: 包。所以补页面只补 1.0.0 及以后。
 MIN_BACKFILL_VERSION = '1.0.0'
 
+#: 链接指不到那个 tag 时退回的分支。
+DEFAULT_BRANCH = 'main'
+
 #: `## [1.1.0] - 2026-12-21` / `## [1.0.1] — 2026-11-21` / `## [0.5.1] / [0.5.0] — ...`
 #: 三种写法在 CHANGELOG 里都出现过，所以破折号和版本个数都不能写死。
 _HEADING = re.compile(
@@ -171,17 +174,44 @@ def _first_heading(text: str) -> str | None:
     return None
 
 
-def _footer(version: str, repo: str, tag: str) -> str:
+def _footer(version: str, repo: str, tag: str, root: Path = ROOT) -> str:
     pre = '--pre ' if is_prerelease(version) else ''
+    changelog = _link_target('CHANGELOG.md', tag, repo, root)
     return (
         f'{_FOOTER}\n\n'
         f'Install: `pip install {pre}--upgrade aicf-core=={version}`\n\n'
-        f'Changelog: https://github.com/{repo}/blob/{tag}/CHANGELOG.md'
+        f'Changelog: {changelog}'
     )
 
 
 #: `](相对路径)` —— Release 页面不在仓库里，相对链接会 404。
 _LINK = re.compile(r'(!?\[[^\]]*\]\()([^)\s]+)((?:\s+"[^"]*")?\))')
+
+
+def _exists_at_tag(path: str, tag: str, root: Path = ROOT) -> bool:
+    """这个文件在那个 tag 的树里存在吗。
+
+    CHANGELOG.md 是 1.0.0 才有的，1.0.0 之前的候选版（rc0/rc2/rc3）没有它。
+    指着一个不存在的文件的链接就是个 404。
+    """
+    try:
+        result = subprocess.run(
+            ['git', 'cat-file', '-e', f'{tag}:{path}'],
+            cwd=root, capture_output=True, text=True, check=False)
+    except OSError:
+        return True            # 查不了就别拦着，链接照发
+    return result.returncode == 0
+
+
+def _link_target(path: str, tag: str, repo: str,
+                 root: Path = ROOT) -> str:
+    """一个仓库内文件的可点击地址。
+
+    指到那个 tag 上；如果那个 tag 里没有这个文件，就指到默认分支 ——
+    一个 404 的链接比一个指向会漂移的链接更糟。
+    """
+    ref = tag if _exists_at_tag(path, tag, root) else DEFAULT_BRANCH
+    return f'https://github.com/{repo}/blob/{ref}/{path}'
 
 
 def _absolutize(body: str, source: Path, repo: str, tag: str,
@@ -206,7 +236,7 @@ def _absolutize(body: str, source: Path, repo: str, tag: str,
         resolved = os.path.normpath(str(base / path)).replace(os.sep, '/')
         if resolved.startswith('..'):
             return match.group(0)          # 指到仓库外，改不了
-        url = f'https://github.com/{repo}/blob/{tag}/{resolved}'
+        url = _link_target(resolved, tag, repo, root)
         if anchor:
             url += f'#{anchor}'
         return f'{prefix}{url}{suffix}'
@@ -238,7 +268,7 @@ def build_entry(version: str, repo: str, tag: str, root: Path = ROOT) -> dict:
         source = 'CHANGELOG.md'
     return {
         'title': title,
-        'body': f'{body}\n\n{_footer(version, repo, tag)}',
+        'body': f'{body}\n\n{_footer(version, repo, tag, root)}',
         'source': source,
     }
 

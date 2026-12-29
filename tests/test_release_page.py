@@ -158,7 +158,32 @@ def test_relative_links_become_absolute_urls():
     """A release page is not inside the repo, so `docs/x.md` would 404."""
     body = rp.build_entry('1.0.0rc0', 'owner/name', 'v1.0.0rc0')['body']
     assert '](docs/' not in body
-    assert '](https://github.com/owner/name/blob/v1.0.0rc0/' in body
+    assert '](https://github.com/owner/name/blob/' in body
+
+
+def test_a_link_points_at_the_tag_when_the_file_is_there():
+    body = rp.build_entry('1.0.1', 'owner/name', 'v1.0.1')['body']
+    assert 'https://github.com/owner/name/blob/v1.0.1/CHANGELOG.md' in body
+
+
+def test_a_link_falls_back_to_the_branch_when_the_tag_lacks_the_file():
+    """CHANGELOG.md only appeared in 1.0.0.
+
+    The release candidates (rc0/rc2/rc3) predate it, so a link to
+    `blob/v1.0.0rc0/CHANGELOG.md` is a 404. It has to point somewhere
+    that exists.
+    """
+    import subprocess
+
+    exists = subprocess.run(
+        ['git', 'cat-file', '-e', 'v1.0.0rc0:CHANGELOG.md'],
+        cwd=ROOT, capture_output=True, check=False).returncode == 0
+    if exists:
+        return                       # the repo grew a changelog before rc0
+
+    body = rp.build_entry('1.0.0rc0', 'owner/name', 'v1.0.0rc0')['body']
+    assert 'blob/v1.0.0rc0/CHANGELOG.md' not in body
+    assert f'blob/{rp.DEFAULT_BRANCH}/CHANGELOG.md' in body
 
 
 def test_the_page_carries_the_install_command():
