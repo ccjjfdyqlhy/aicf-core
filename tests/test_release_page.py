@@ -383,6 +383,17 @@ def test_a_tag_that_does_not_exist_is_refused(fake_github):
     assert not [call for call in fake_github.calls if call[0] == 'POST']
 
 
+def test_force_updates_an_existing_page(fake_github):
+    """Regenerating a page must not fail with "already exists"."""
+    assert rp.main(['--tag', 'v1.1.0', '--repo', 'o/r', '--token', 't']) == 0
+    assert rp.main(['--tag', 'v1.1.0', '--repo', 'o/r', '--token', 't']) == 0
+    assert rp.main(['--tag', 'v1.1.0', '--repo', 'o/r', '--token', 't',
+                     '--force']) == 0
+    patches = [call for call in fake_github.calls if call[0] == 'PATCH']
+    assert len(patches) == 1
+    assert 'command deny net' in patches[0][2]
+
+
 def test_the_built_artifacts_are_attached_to_the_page(fake_github, tmp_path):
     """The wheel and the sdist that went to pypi are attached too, so
     someone without a pypi mirror can still install the exact bytes."""

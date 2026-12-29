@@ -540,14 +540,14 @@ def _publish_all(repo: str, token: str | None, args) -> int:
         except ReleaseError:
             continue
         status, _ = _api('GET', f'/repos/{repo}/releases/tags/{tag}', token)
-        if status == 200:
+        if status == 200 and not args.force:
             print(f'{tag}: page exists -> skipped')
             continue
         print(f'{tag}: publishing...')
         one = argparse.Namespace(
             tag=tag, repo=repo, token=token, dry_run=False,
-            force=False, asset=list(args.asset), assets_dir=args.assets_dir,
-            all_tags=False)
+            force=bool(args.force), asset=list(args.asset),
+            assets_dir=args.assets_dir, all_tags=False)
         if _publish_one(repo, token, one) != 0:
             return 1
         published += 1
