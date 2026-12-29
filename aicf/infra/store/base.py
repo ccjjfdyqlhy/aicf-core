@@ -48,7 +48,18 @@ class MigrationRunner:
         return {r[0] for r in rows}
 
     def migrate(self, migrations: list[Migration]) -> list[str]:
-        """应用未执行的迁移，返回本次新应用的 id 列表。"""
+        """应用未执行的迁移，返回本次新应用的 id 列表。
+
+        **并发安全**：迁移记录表的主键是 ``id``，而「查已应用 → 执行 → 记账」
+        三步之间有窗口。两个进程同时迁移同一条时，两边都会认为「还没应用」，
+        都去执行 ``up()``，然后都去记账 —— 第二个撞 UNIQUE 约束，
+        整个迁移失败。
+
+        迁移体本身是幂等的（``CREATE TABLE IF NOT EXISTS``），所以重复执行
+        无害；真正需要幂等的是**记账那一步**：``ON CONFLICT DO NOTHING``
+        让重复记账变成 no-op。只有真正由本次进程插入的行才算「新应用」，
+        否则调用方会以为某条迁移是自己做的。
+        """
         applied = self.applied()
         new_ids: list[str] = []
         for mig in migrations:
@@ -58,11 +69,18 @@ class MigrationRunner:
             conn = self._store.get_connection()
             try:
                 mig.up(conn)
-                conn.execute(f"INSERT INTO {self._table} (id) VALUES (?)", (mig.id,))
+                cursor = conn.execute(
+                    f"INSERT INTO {self._table} (id) VALUES (?) "
+                    f"ON CONFLICT(id) DO NOTHING", (mig.id,))
                 conn.commit()
             except Exception:
                 conn.rollback()
                 logger.exception("迁移 %s 失败", mig.id)
                 raise
-            new_ids.append(mig.id)
+            if cursor.rowcount:
+                new_ids.append(mig.id)
+            else:
+                # 别的进程刚记下了同一条 —— 表已经建好了，不是本次的功劳。
+                logger.debug("迁移 %s 已由其他进程应用", mig.id)
+            applied.add(mig.id)
         return new_ids

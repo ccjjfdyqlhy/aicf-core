@@ -37,6 +37,68 @@ def test_migration_idempotent():
     assert runner.migrate(migs) == []  # 已应用
 
 
+def test_the_same_migration_twice_in_one_list_is_not_an_error():
+    """同一条迁移在列表里出现两次，不该炸。
+
+    记账那一步是 INSERT，主键撞了就报 UNIQUE 约束 —— 而这条迁移本身
+    早就在列表里写了两遍，第二次记账撞的是自己。
+    """
+    store = SqliteStore(":memory:")
+    runner = MigrationRunner(store)
+    mig = Migration("001", lambda c: c.execute(
+        "CREATE TABLE IF NOT EXISTS t (x)"))
+    ran = runner.migrate([mig, mig])
+    assert ran == ["001"]          # 只算一次
+    assert runner.migrate([mig]) == []
+
+
+def test_concurrent_migrations_do_not_collide(tmp_path):
+    """多个进程同时迁移同一个库，不能有人失败。
+
+    「查已应用 → 执行 → 记账」三步之间有窗口：两个进程都认为某条
+    迁移还没应用，都去执行（迁移体是幂等的，无害），然后都去记账 ——
+    第二个撞 UNIQUE 约束，整个迁移失败，进程起不来。
+
+    记账那一步必须幂等：重复记账是 no-op，且只有真正由本次进程插入的
+    行才算「新应用」。
+
+    这里用**两个连接手动交错**来复现竞态，而不是靠多进程碰运气：
+    进程启动的抖动（导入 aicf 要几百毫秒）会让它们错开，窗口根本
+    撞不上 —— 靠概率的测试要么抓不到 bug，要么自己变成 flaky。
+    """
+    from aicf.infra.store.base import MigrationRunner
+
+    db = str(tmp_path / 'concurrent.db')
+    store = SqliteStore(db)
+    other = SqliteStore(db)           # 另一个进程，同一个库
+
+    ran: list[str] = []
+    mig = Migration('001_init', lambda c: c.execute(
+        'CREATE TABLE IF NOT EXISTS items (id INTEGER PRIMARY KEY)'))
+
+    runner = MigrationRunner(store)
+    # 让「另一个进程」在本次查询已应用之后、记账之前完成迁移。
+    original = runner.applied
+
+    def applied_then_other_migrates():
+        result = original()
+        if not ran:
+            # 另一个进程此刻查到的也是空的（它还没开始），
+            # 但它会先记下这条迁移 —— 本进程随后记账就会撞车。
+            ran.extend(MigrationRunner(other).migrate([mig]))
+        return result
+
+    runner.applied = applied_then_other_migrates
+    applied = runner.migrate([mig])
+
+    # 本进程没有抢到记账 —— 迁移不算它做的，但也不能因此失败。
+    assert applied == []
+    assert ran == ['001_init']
+    # 表确实建好了
+    assert SqliteStore(db).execute(
+        "SELECT name FROM sqlite_master WHERE name='items'")
+
+
 # ── auth ──
 
 def test_api_key_generate_verify_revoke():
