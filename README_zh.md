@@ -4,10 +4,10 @@
 
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![CI](https://img.shields.io/github/actions/workflow/status/ccjjfdyqlhy/aicf-core/ci.yml?branch=main&label=CI&style=for-the-badge)](https://github.com/ccjjfdyqlhy/aicf-core/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/endpoint?url=https%3A%2F%2Fccjjfdyqlhy.github.io%2Faicf-core%2Ftests.json)](https://github.com/ccjjfdyqlhy/aicf-core/actions/workflows/ci.yml)
-[![Local First](https://img.shields.io/badge/local--first-100%25-8A2BE2?style=for-the-badge)](docs/architecture.md)
-[![Modalities](https://img.shields.io/badge/modalities-text%20%C2%B7%20speech%20%C2%B7%20vision-8A2BE2?style=for-the-badge)](docs/infra.md)
+[![Tests](https://img.shields.io/endpoint?url=https%3A%2F%2Fccjjfdyqlhy.github.io%2Faicf-core%2Ftests.json&style=for-the-badge)](https://github.com/ccjjfdyqlhy/aicf-core/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue?style=for-the-badge)](LICENSE)
+[![Local First](https://img.shields.io/badge/local--first-100%25-8A2BE2?style=for-the-badge)](#里面有什么)
+[![Modalities](https://img.shields.io/badge/modalities-text%20%C2%B7%20speech%20%C2%B7%20vision-8A2BE2?style=for-the-badge)](#里面有什么)
 
 **把 Agent 稳定到打不死的那层地基。**
 特化给陪伴式系统 —— 长期在线，随叫随到。
@@ -23,6 +23,8 @@ pip install aicf-core
 ```
 
 </div>
+
+---
 
 ## aicf-core 是什么
 
@@ -58,25 +60,50 @@ journal 里，`effectful` 的调用绝不重放，另一个实例可以接管。
 
 ## 九十秒
 
+下面每一步都**离线可跑** —— 不需要 API key —— 终点是绿的。
+
 ```bash
 # 生成一个骨架项目：接入点都接好了，没有业务
 aicf init demo && cd demo
 ```
 
-下面每一步都**离线可跑** —— 不需要 API key —— 终点是绿的。
+<table>
+<tr>
+<td valign="top" width="50%">
+
+**1. 试着跑个 shell**
+
+它有副作用 —— 所以要等人点头。
 
 ```bash
-# 1. 试着跑个 shell。它有副作用 —— 所以要等人点头。
-aicf tool exec proc.run --args '{"command":"rm -rf /"}' --policy strict
+aicf tool exec proc.run \
+  --args '{"command":"rm -rf /"}' --policy strict
 #    → 被拒
+```
 
-# 2. 离线跑一整个数据集：每个用例一轮、一条 trace。
+</td>
+<td valign="top" width="50%">
+
+**2. 离线跑一整个数据集**
+
+每个用例一轮、一条 trace。
+
+```bash
 aicf run --dataset offline --trace-dir traces/
+```
 
-# 3. 打分。有回归、成本超标或安全违规，发布会被拦下。
+**3. 打分**
+
+有回归、成本超标或安全违规，发布会被拦下。
+
+```bash
 aicf eval --dataset offline --traces traces/ --out run.json
 aicf gate --run run.json --out gate.json
 ```
+
+</td>
+</tr>
+</table>
 
 五行写个 Agent：
 
@@ -111,7 +138,16 @@ aicf/infra      模型路由 · 资源池 · 存储 · 网关 · 认证 · 策�
 ```
 
 依赖**单向向下**：`harness` 不 import 任何应用，`infra` 不 import 任何
-业务语义。模块地图见 [docs/architecture.md](docs/architecture.md)。
+业务语义。
+
+| 路径 | 内容 |
+|---|---|
+| `aicf/harness/` | 轮次循环、工具协议、上下文装配、分层记忆、会话、多智能体协作、语音、技能包 |
+| `aicf/infra/` | 模型路由、本地资源池、存储、网关、身份、策略、可观测性 |
+| `aicf/harness/cli/` | `aicf` 命令：`run`、`eval`、`gate`、`tool`、`session`、`init`、`resources`、`learn`、`artifact` |
+| `tests/` | 整套用例，其中 46 条是故障注入层 —— 它真的杀进程 |
+| `benchmarks/` | 本页每个数字，以及复现它的命令 |
+| [docs/](docs/) | 架构、运行时、安全、评测、技能包、路线图 |
 
 箱子里还有（每个一句话）：
 

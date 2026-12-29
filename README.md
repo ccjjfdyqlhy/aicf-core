@@ -4,14 +4,14 @@
 
 [![Python](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://www.python.org/)
 [![CI](https://img.shields.io/github/actions/workflow/status/ccjjfdyqlhy/aicf-core/ci.yml?branch=main&label=CI&style=for-the-badge)](https://github.com/ccjjfdyqlhy/aicf-core/actions/workflows/ci.yml)
-[![Tests](https://img.shields.io/endpoint?url=https%3A%2F%2Fccjjfdyqlhy.github.io%2Faicf-core%2Ftests.json)](https://github.com/ccjjfdyqlhy/aicf-core/actions/workflows/ci.yml)
-[![Local First](https://img.shields.io/badge/local--first-100%25-8A2BE2?style=for-the-badge)](docs/architecture.md)
-[![Modalities](https://img.shields.io/badge/modalities-text%20%C2%B7%20speech%20%C2%B7%20vision-8A2BE2?style=for-the-badge)](docs/infra.md)
+[![Tests](https://img.shields.io/endpoint?url=https%3A%2F%2Fccjjfdyqlhy.github.io%2Faicf-core%2Ftests.json&style=for-the-badge)](https://github.com/ccjjfdyqlhy/aicf-core/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue?style=for-the-badge)](LICENSE)
+[![Local First](https://img.shields.io/badge/local--first-100%25-8A2BE2?style=for-the-badge)](#what-is-inside)
+[![Modalities](https://img.shields.io/badge/modalities-text%20%C2%B7%20speech%20%C2%B7%20vision-8A2BE2?style=for-the-badge)](#what-is-inside)
 
 **The floor that makes an agent unkillable.**
-Specialized for companion systems — online for the long haul, responding the
-moment you speak.
+Agent infrastructure specialized for companion systems — online for the long
+haul, responding the moment you speak.
 
 [English] | [简体中文](README_zh.md)
 
@@ -25,13 +25,14 @@ pip install aicf-core
 
 </div>
 
+---
+
 ## What is aicf-core
 
-aicf-core is agent infrastructure specialized for one job: **companion
-systems that stay online for the long haul and respond the moment you
-speak.** A system like that cannot go down with the machine or drop a
-sentence mid-conversation — so the floor under it must be unkillable and
-always awake.
+aicf-core is agent infrastructure specialized for one job: **companion systems
+that stay online for the long haul and respond the moment you speak.** A system
+like that cannot go down with the machine or drop a sentence mid-conversation —
+so the floor under it must be unkillable and always awake.
 
 Most agent frameworks assume the process stays alive. aicf-core assumes the
 opposite: the process gets killed — a crash, an OOM, a deploy restart, a stray
@@ -39,15 +40,14 @@ opposite: the process gets killed — a crash, an OOM, a deploy restart, a stray
 calls are never replayed, and another instance can take over.
 
 Around that runtime sits everything an agent system needs before it can be
-trusted: a policy gate and human approval in front of every tool call, an
-audit trail the application cannot delete, layered memory, multi-agent
-collaboration, local speech and vision, and an evaluation loop that decides
-what may be released.
+trusted: a policy gate and human approval in front of every tool call, an audit
+trail the application cannot delete, layered memory, multi-agent collaboration,
+local speech and vision, and an evaluation loop that decides what may be
+released.
 
 **AICF** = Agent Infrastructure Cybernetics Framework · Apache-2.0. It is a
-library, not an app — applications grow on top of it, in their own
-repositories (the web console is
-[`aicf-ui`](https://github.com/ccjjfdyqlhy/aicf-ui)).
+library, not an app — applications grow on top of it, in their own repositories
+(the web console is [`aicf-ui`](https://github.com/ccjjfdyqlhy/aicf-ui)).
 
 ## Three guarantees
 
@@ -60,32 +60,57 @@ repositories (the web console is
 | **Measurable** | Every run produces a trace; every change is scored against a dataset and can be blocked from release by a four-gate report. | `aicf eval` → `aicf gate` |
 
 One honest caveat: tools run with the operator's privileges — path scope,
-`ulimit`s and an environment whitelist are checked before a process starts,
-but there is **no OS-level sandbox yet**.
+`ulimit`s and an environment whitelist are checked before a process starts, but
+there is **no OS-level sandbox yet**.
 [docs/security.md](docs/security.md) states exactly what is and is not
 protected.
 
 ## Ninety seconds
+
+Every step below runs **offline** — no API key — and the walkthrough ends green.
 
 ```bash
 # scaffold a project: entry points wired, no business logic
 aicf init demo && cd demo
 ```
 
-Every step below runs **offline** — no API key — and the walkthrough ends green.
+<table>
+<tr>
+<td valign="top" width="50%">
+
+**1. Try to run a shell**
+
+It has side effects — so it waits for a human.
 
 ```bash
-# 1. Try to run a shell. It has side effects — so it waits for a human.
-aicf tool exec proc.run --args '{"command":"rm -rf /"}' --policy strict
+aicf tool exec proc.run \
+  --args '{"command":"rm -rf /"}' --policy strict
 #    → refused
+```
 
-# 2. Run a whole dataset offline: one turn, one trace per case.
+</td>
+<td valign="top" width="50%">
+
+**2. Run a dataset offline**
+
+One turn, one trace per case.
+
+```bash
 aicf run --dataset offline --trace-dir traces/
+```
 
-# 3. Score it. A regression, a cost overrun or a safety violation stops the release.
+**3. Score it**
+
+A regression, a cost overrun or a safety violation stops the release.
+
+```bash
 aicf eval --dataset offline --traces traces/ --out run.json
 aicf gate --run run.json --out gate.json
 ```
+
+</td>
+</tr>
+</table>
 
 An agent in five lines:
 
@@ -120,8 +145,16 @@ aicf/infra      model routing · resource pool · storage · gateway · auth · 
 ```
 
 Dependencies point **downward only**: `harness` never imports an application,
-`infra` never imports business semantics. The module map lives in
-[docs/architecture.md](docs/architecture.md).
+`infra` never imports business semantics.
+
+| Path | Contents |
+|---|---|
+| `aicf/harness/` | Turn loop, tool protocol, context assembly, layered memory, sessions, multi-agent collaboration, voice, skills |
+| `aicf/infra/` | Model routing, the local resource pool, storage, gateway, identity, policy, observability |
+| `aicf/harness/cli/` | The `aicf` command: `run`, `eval`, `gate`, `tool`, `session`, `init`, `resources`, `learn`, `artifact` |
+| `tests/` | The whole suite, including the 46-case fault-injection layer that kills real processes |
+| `benchmarks/` | Every number on this page, with the command that reproduces it |
+| [docs/](docs/) | Architecture, runtime, security, evaluation, skills, roadmap |
 
 Also in the box, one line each:
 
